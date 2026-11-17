@@ -13,7 +13,9 @@ from extractor import (AppointmentInfo, BusinessInfo, DocumentAudit, EmploymentI
                        SupportingDocument, VisaApplicationInfo, VisaDocumentExtraction)
 from finance_review import BankStatement, TripCost
 
-from .fields import local_values
+from local_extraction import summarize_stays
+
+from .fields import local_values, resolve_city
 from .validate import CheckedDocument
 
 TEMPLATE_ID = 'gemini.v1'
@@ -119,14 +121,6 @@ def _newest(passports: list[CheckedDocument]) -> CheckedDocument:
     return max(passports, key=lambda doc: (_good(doc, 'issue_date') or '', _good(doc, 'expiry_date') or ''))
 
 
-def _hotel_city(value: str | None) -> str | None:
-    from validator import _SCHENGEN_CITIES
-    if not value:
-        return None
-    cities = [city for city in _SCHENGEN_CITIES if re.search(r'\b' + re.escape(city) + r'\b', value, re.I)]
-    return cities[0].title() if len(cities) == 1 else value
-
-
 def _money(value) -> float | None:
     from extraction_eval import normalize
     normalized = normalize('money', value)
@@ -135,30 +129,15 @@ def _money(value) -> float | None:
 
 def _hotels(doc: CheckedDocument) -> list[HotelInfo]:
     values = _summary_values(doc)
-    values['city'] = _hotel_city(values.get('city'))
+    values['city'] = resolve_city(values.get('city'), keep_unknown=True)
     stays = doc.extras.get('stays') or []
     if len(stays) <= 1:
         return [HotelInfo(**values)]
     from extraction_eval import normalize
     # Several bookings in one file: dates per stay; still subject to local parsing of each date.
     return [HotelInfo(guest_name=values.get('guest_name'), hotel_name=stay.get('hotel_name'),
-                      city=_hotel_city(stay.get('city')), check_in_date=normalize('date', stay.get('check_in')),
+                      city=resolve_city(stay.get('city'), keep_unknown=True), check_in_date=normalize('date', stay.get('check_in')),
                       check_out_date=normalize('date', stay.get('check_out'))) for stay in stays]
-
-
-def _summarize_stays(data: VisaDocumentExtraction):
-    """Same rules as local_extraction: nights per known Schengen city, a unique winner only."""
-    from validator import _SCHENGEN_CITIES, _parse_date
-    nights: dict[str, int] = {}
-    for hotel in data.hotel:
-        country = _SCHENGEN_CITIES.get((hotel.city or '').casefold())
-        start, end = _parse_date(hotel.check_in_date), _parse_date(hotel.check_out_date)
-        if country and start and end and end > start:
-            nights[country] = nights.get(country, 0) + (end - start).days
-    data.total_nights_per_country = nights or None
-    winners = [country for country, count in nights.items() if count == max(nights.values())] if nights else []
-    data.main_schengen_destination = winners[0] if len(winners) == 1 else None
-    data.travel_cities = list(dict.fromkeys([city for city in [data.flight.destination_city] + [h.city for h in data.hotel] if city]))
 
 
 def _identity(doc: CheckedDocument, category: str) -> IdentityEvidence | None:
@@ -200,6 +179,8 @@ def _replace_local(data: VisaDocumentExtraction, files: set[str]):
 def _remaining_local_hotels(data: VisaDocumentExtraction) -> list[HotelInfo]:
     hotels = []
     for record in data.local_results:
+        if record.get('template_id') == TEMPLATE_ID:
+            continue  # Gemini hotels are added from their checked documents, not re-read here
         mapped = local_values(record)
         if mapped and mapped[0] == 'hotel_booking':
             values = mapped[1]
@@ -209,7 +190,9 @@ def _remaining_local_hotels(data: VisaDocumentExtraction) -> list[HotelInfo]:
     return hotels
 
 
-def apply(data: VisaDocumentExtraction, docs: list[CheckedDocument]) -> VisaDocumentExtraction:
+def apply(data: VisaDocumentExtraction, docs: list[CheckedDocument],
+          unreadable: dict[str, set[int]] | None = None) -> VisaDocumentExtraction:
+    """unreadable: filename -> pages Gemini could not read (0 means the whole file)."""
     if not docs:
         return data
     files = {doc.filename for doc in docs}
@@ -226,7 +209,7 @@ def apply(data: VisaDocumentExtraction, docs: list[CheckedDocument]) -> VisaDocu
         if category not in data.detected_documents:
             data.detected_documents.append(category)
     _summaries(data, by_type)
-    _audits(data, docs)
+    _audits(data, docs, unreadable or {})
     return data
 
 
@@ -234,6 +217,10 @@ def _summaries(data: VisaDocumentExtraction, by_type: dict[str, list[CheckedDocu
     if by_type.get('passport'):
         newest = _newest(by_type['passport'])
         data.passport = PassportInfo(**_summary_values(newest))
+        for record in data.local_results:
+            # Older passports stay as identity evidence but are not a competing reference.
+            if record.get('template_id') == TEMPLATE_ID and record['category'] == 'passport' and record['doc_key'] != newest.doc_key:
+                record['superseded'] = True
         data.review_limitations = [note for note in data.review_limitations if not note.startswith('Multiple passport')]
     for doc_type, attribute, model in (('application_form', 'visa_form', VisaApplicationInfo),
                                        ('flight_booking', 'flight', FlightInfo), ('insurance', 'insurance', InsuranceInfo),
@@ -289,7 +276,7 @@ def _summaries(data: VisaDocumentExtraction, by_type: dict[str, list[CheckedDocu
                       for name, (claim, role) in mapping.items() if name in doc.fields]
             data.supporting_documents.append(SupportingDocument(source_file=doc.filename,
                 document_type=doc_type.replace('_', ' '), summary='Read by Gemini; values checked locally.', claims=claims))
-    _summarize_stays(data)
+    summarize_stays(data, [data.flight.destination_city])
 
 
 def _coverage_eur(data: VisaDocumentExtraction, doc: CheckedDocument) -> float | None:
@@ -304,15 +291,18 @@ def _coverage_eur(data: VisaDocumentExtraction, doc: CheckedDocument) -> float |
     return None
 
 
-def _audits(data: VisaDocumentExtraction, docs: list[CheckedDocument]):
+def _audits(data: VisaDocumentExtraction, docs: list[CheckedDocument], unreadable: dict[str, set[int]]):
     by_file: dict[str, list[CheckedDocument]] = {}
     for doc in docs:
         by_file.setdefault(doc.filename, []).append(doc)
     for filename, entries in by_file.items():
-        pages = sorted({page for doc in entries for page in doc.pages})
+        missing = unreadable.get(filename, set())
+        pages = [] if 0 in missing else sorted({page for doc in entries for page in doc.pages} - missing)
         low = [f'{doc.doc_type}.{name}: {"; ".join(field.reasons)}' for doc in entries
                for name, field in doc.fields.items() if field.confidence == 'low']
+        if missing:
+            low.append('Gemini could not read ' + ('this file' if 0 in missing else f'page(s) {sorted(missing)}'))
         data.document_audits.append(DocumentAudit(source_file=filename,
             document_types=list(dict.fromkeys(CATEGORY[doc.doc_type] for doc in entries)), pages_read=pages,
-            readability='readable', uncertainties=low,
+            readability='unreadable' if 0 in missing else 'partial' if missing else 'readable', uncertainties=low,
             summary=f'Read by Gemini ({", ".join(doc.doc_type for doc in entries)}); every value checked locally.'))

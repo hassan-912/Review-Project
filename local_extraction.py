@@ -263,8 +263,20 @@ def extract_local_documents(uploaded,cache=None,review_country=None):
             from monitoring import capture_error
             capture_error(exc,'hr_extraction')
             for name,raw in hr_inputs:_unsupported(data,'employment',name,raw,'Local HR extraction is unavailable or this template needs verification.')
-    data.travel_cities=list(dict.fromkeys([f.destination_city for _,f,_ in collected.get('flight',[]) if f.destination_city]+[hotel.city for hotel in data.hotel if hotel.city]))
+    summarize_stays(data,[f.destination_city for _,f,_ in collected.get('flight',[])])
+    data.executive_summary='Document fields were extracted locally and compared using deterministic rules. Narrative content requires manual review.'
+    for record in data.local_results:
+        original=next((raw for group in uploaded.values() for name,raw in group if name==record['source_file']),None)
+        data.review_provenance['sources'].append(dict(source_file=record['source_file'],category=record['category'],
+            sha256=sha256(original).hexdigest() if original is not None else None,
+            parser=record.get('template_id','unsupported'),status=record['status']))
+    return data
+
+
+def summarize_stays(data,flight_cities=()):
+    """Travel cities, nights per known Schengen country and the unique main destination."""
     from validator import _SCHENGEN_CITIES,_parse_date
+    data.travel_cities=list(dict.fromkeys([city for city in flight_cities if city]+[hotel.city for hotel in data.hotel if hotel.city]))
     nights={}
     for hotel in data.hotel:
         country=_SCHENGEN_CITIES.get((hotel.city or '').casefold())
@@ -273,13 +285,6 @@ def extract_local_documents(uploaded,cache=None,review_country=None):
     data.total_nights_per_country=nights or None
     winners=[country for country,count in nights.items() if count==max(nights.values())]
     data.main_schengen_destination=winners[0] if len(winners)==1 else None
-    data.executive_summary='Document fields were extracted locally and compared using deterministic rules. Narrative content requires manual review.'
-    for record in data.local_results:
-        original=next((raw for group in uploaded.values() for name,raw in group if name==record['source_file']),None)
-        data.review_provenance['sources'].append(dict(source_file=record['source_file'],category=record['category'],
-            sha256=sha256(original).hexdigest() if original is not None else None,
-            parser=record.get('template_id','unsupported'),status=record['status']))
-    return data
 
 
 def hr_validation_issues(data):
@@ -335,7 +340,8 @@ def guard_local_issues(issues,data,uploaded):
     good={'extracted','confirmed','blank'}
     for issue in issues:
         category=_category(issue.document_name)
-        related=[record for record in records if record['category']==category]
+        # An older passport kept only as evidence (the newest is the reference) is not a competing version.
+        related=[record for record in records if record['category']==category and not record.get('superseded')]
         uncertain=any(record.get('status')!='extracted' for record in related)
         target=aliases.get(issue.field_name,(issue.field_name,))
         states=[record['target_states'][key] for record in related for key in target if key in record.get('target_states',{})]

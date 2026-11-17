@@ -117,3 +117,33 @@ def test_arabic_digits_and_letters_are_grounded():
 def test_box_converted_from_gemini_scale():
     assert to_box([100, 200, 300, 400]) == [0.2, 0.1, 0.4, 0.3]
     assert to_box([300, 200, 100, 400]) is None and to_box([0, 0, 1200, 10]) is None and to_box(None) is None
+
+
+def test_miscounted_mrz_fillers_do_not_mark_passport_fields_low():
+    lines = mrz()
+    short = [lines[0].rstrip('<') + '<<<', lines[1]]          # line 1 fillers miscounted
+    checked = run(document('passport', PASSPORT, mrz_lines=short), source(text='scan'))
+    assert checked.fields['passport_number'].confidence == 'high'
+    garbled = [lines[0], lines[1][:40]]                          # line 2 too short: no evidence either way
+    checked = run(document('passport', PASSPORT, mrz_lines=garbled), source(text='scan'))
+    assert checked.fields['passport_number'].confidence == 'medium' and checked.extras['mrz_status'] == 'unreadable_mrz'
+
+
+def test_value_inside_another_number_is_not_printed():
+    item = source(category='bank_statement', text='Account 1220000 balance 1,200.00')
+    checked = run(document('bank_statement', {'total_debits': '200.00', 'account_number': '22000'}), item)
+    assert checked.fields['total_debits'].confidence == 'medium'
+    assert checked.fields['account_number'].confidence == 'medium'
+    spaced = run(document('passport', {'passport_number': 'A12345678'}), source(text='No. A 123 456 78'))
+    assert spaced.fields['passport_number'].confidence == 'high'
+
+
+def test_local_text_that_is_contained_counts_as_agreement():
+    local = [{'category': 'hotel', 'source_file': 'doc.pdf', 'status': 'extracted',
+              'fields': {'location': {'value': '12 Street, Madrid, Spain', 'status': 'extracted'},
+                         'reserved_for': {'value': 'Anna Tester', 'status': 'extracted'}}}]
+    checked = run(document('hotel_booking', {'city': 'Madrid, Spain', 'guest_name': 'Anna Tester, 1 adult'}),
+                  source(category='hotel', text='scan'), local)
+    assert checked.fields['city'].confidence == 'high' and checked.fields['guest_name'].confidence == 'high'
+    differ = run(document('hotel_booking', {'guest_name': 'Omar Saleh'}), source(category='hotel', text='scan'), local)
+    assert differ.fields['guest_name'].confidence == 'low'

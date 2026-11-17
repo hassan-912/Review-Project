@@ -80,3 +80,22 @@ def test_completed_records_usage_cost_and_documents(env, monkeypatch):
     assert env.ledger.reserved[0]['model'] == 'gemini-3.8-flash'
     assert 'hotel.pdf: ignored fields' in data.review_limitations
     assert not any(key in final for key in ('prompt', 'response', 'document_text'))
+
+
+@pytest.mark.parametrize('where', ['reserve', 'counter'])
+def test_ledger_or_counter_errors_fall_back_instead_of_stopping_the_review(env, monkeypatch, where):
+    def broken(*args, **kwargs):
+        raise accounts.AccountError('quota_unavailable')
+    if where == 'reserve':
+        monkeypatch.setattr(accounts, 'reserve_gemini_usage', broken)
+    else:
+        monkeypatch.setattr(service, 'extract', broken)
+    assert run()['status'] == 'unavailable'
+
+
+def test_revoked_access_still_stops_the_review(env, monkeypatch):
+    def revoked(*args, **kwargs):
+        raise accounts.AccountError('access_revoked')
+    monkeypatch.setattr(service, 'extract', revoked)
+    with pytest.raises(accounts.AccountError, match='access_revoked'):
+        run()

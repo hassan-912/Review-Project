@@ -19,7 +19,7 @@ You test on the **review website** by uploading real client files and checking t
 
 ## Global Constraints
 
-- Extraction model: `GEMINI_EXTRACTION_MODEL` (default `gemini-3.8-flash`). Review model: `GEMINI_REVIEW_MODEL` (default `gemini-4-hydrogen`; set `gemini-4-carbon` for best quality). No other code hard-codes a model.
+- Extraction model: `GEMINI_EXTRACTION_MODEL` (default `gemini-3.8-flash`). Review model: `GEMINI_REVIEW_MODEL` (blank keeps the previous `gemini-3.8-flash`; set `gemini-4-hydrogen`, or `gemini-4-carbon` for best quality). Quota fallback: `GEMINI_FALLBACK_MODEL` (blank = `gemini-3.6-flash`, as before). No other code hard-codes a model.
 - Paid Standard prices per 1M tokens, checked 17 Nov 2026. Each is a dated table entry in `gemini_usage.PRICES` and must never be inferred:
 
   | Model | Input | Cached input | Output |

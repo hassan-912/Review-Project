@@ -118,3 +118,36 @@ def test_bank_closing_balance_and_hotel_cost():
     assert (statement.balance, statement.currency, statement.page, statement.balance_type) == (250000.0, 'EGP', 3, 'closing')
     [cost] = data.trip_costs
     assert (cost.category, cost.amount, cost.currency) == ('hotel', 1200.0, 'EUR')
+
+
+def test_gemini_hotel_is_not_duplicated_as_a_local_hotel():
+    data = apply(local_data(), TRIP)
+    assert [(hotel.hotel_name, hotel.check_in_date) for hotel in data.hotel] == [('Hotel Uno', '2027-01-10')]
+
+
+def test_older_passport_does_not_silence_passport_checks():
+    from validator import Severity, ValidationIssue
+    old = doc('passport', {**PASSPORT, 'passport_number': 'A11111111', 'issue_date': '01/02/2017', 'expiry_date': '31/01/2024'},
+              file_id='F1', filename='old.jpg', key='F1:1')
+    new = doc('passport', PASSPORT, file_id='F2', filename='new.jpg', key='F2:2')
+    data = apply(local_data(), [old, new])
+    assert [record.get('superseded', False) for record in data.local_results] == [True, False]
+    issue = ValidationIssue(document_name='Passport', field_name='passport_expiry', found_value='2031-01-31',
+                            expected_value='Valid 3 months after return', severity=Severity.CRITICAL,
+                            recommended_fix='Renew the passport.', message_key='validation.11')
+    [kept] = guard_local_issues([issue], data, {'passport': [('old.jpg', b''), ('new.jpg', b'')]})
+    assert kept.affects_score
+
+
+def test_unknown_city_is_kept_for_the_city_check():
+    hotel = doc('hotel_booking', {'city': 'Springfield', 'check_in': '10/01/2027', 'check_out': '12/01/2027'},
+                file_id='F4', filename='hotel.pdf', category='hotel')
+    assert apply(local_data(), [hotel]).hotel[0].city == 'Springfield'
+
+
+def test_unreadable_pages_make_the_audit_partial():
+    bank = doc('bank_statement', {'holder_name': 'ALI HASSAN'}, file_id='F6', filename='bank.pdf',
+               category='bank_statement', pages=(1, 2, 3, 4))
+    [audit] = apply(local_data(), [bank], {'bank.pdf': {4}}).document_audits
+    assert audit.readability == 'partial' and audit.pages_read == [1, 2, 3]
+    assert 'page(s) [4]' in audit.uncertainties[-1]

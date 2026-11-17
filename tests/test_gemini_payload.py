@@ -72,3 +72,12 @@ def test_parts_label_each_file_before_its_data():
     parts = payload.parts([item])
     assert parts[0] == {'text': 'File F1 (upload slot: passport, 2 pages)'}
     assert parts[1] == {'inlineData': {'mimeType': 'application/pdf', 'data': base64.b64encode(b'%PDF').decode()}}
+
+
+def test_pdf_is_shrunk_when_its_base64_size_exceeds_the_limit(monkeypatch):
+    calls = []
+    monkeypatch.setattr(payload, 'shrink_pdf', lambda raw: calls.append(len(raw)) or raw)
+    raw = one_line_pdf('x')
+    payload.prepare_files({'bank_statement': [('b.pdf', raw)]}, limit_bytes=len(raw) * 4 // 3 - 1)
+    payload.prepare_files({'bank_statement': [('b.pdf', raw)]}, limit_bytes=len(raw) * 4 // 3 + 1)
+    assert calls == [len(raw)]

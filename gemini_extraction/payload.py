@@ -74,7 +74,7 @@ def prepare_files(uploaded: dict[str, list[tuple[str, bytes]]], limit_bytes: int
             file_id = f'F{len(files) + 1}'
             if name.lower().endswith('.pdf'):
                 data = raw
-                if limit_bytes and len(data) > limit_bytes:
+                if limit_bytes and len(data) * 4 // 3 > limit_bytes:  # the limit is on the base64 size
                     data = shrink_pdf(data)
                 with pymupdf.open(stream=data, filetype='pdf') as pdf:
                     pages = len(pdf)

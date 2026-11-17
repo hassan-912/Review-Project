@@ -42,8 +42,13 @@ def run_extraction(uploaded, data, *, client, session, attempt_id, on_wait=None)
                     context_mode='inline_file', weight=len(item.data)) for item in files]
     rates = {**pricing_snapshot(model=model), **exchange_snapshot()}
     event_id = str(uuid.uuid4())
-    actor = accounts.reserve_gemini_usage(client, session, attempt_id,
-                                          dict(id=event_id, model=model, purpose='extraction', files=weights, **rates))
+    try:
+        actor = accounts.reserve_gemini_usage(client, session, attempt_id,
+                                              dict(id=event_id, model=model, purpose='extraction', files=weights, **rates))
+    except accounts.AccountError as error:
+        if str(error) == 'access_revoked':
+            raise
+        return _status('unavailable', model)  # ledger or quota problem: keep the local reading
     start = time.monotonic()
     saved: dict = {}
     cost = dict(cost_usd=None, cost_egp=None)
@@ -63,9 +68,12 @@ def run_extraction(uploaded, data, *, client, session, attempt_id, on_wait=None)
     try:
         reply = extract(files, record, on_wait=on_wait)
         docs = check(reply, files, data.local_results)
-        apply(data, docs)
-        data.review_limitations += reply.limitations
         names = {item.file_id: item.filename for item in files}
+        unreadable = {}
+        for row in reply.unreadable:
+            unreadable.setdefault(names[row.file_id], set()).update(row.pages or [0])  # 0 = whole file
+        apply(data, docs, unreadable)
+        data.review_limitations += reply.limitations
         data.review_limitations += [f'{names[row.file_id]}: pages {row.pages or "all"} could not be read ({row.reason})'
                                     for row in reply.unreadable]
         data.review_provenance['factual_engine'] = 'gemini_extraction'
@@ -78,8 +86,11 @@ def run_extraction(uploaded, data, *, client, session, attempt_id, on_wait=None)
         return _status('daily_limit', model, resets_at=error.resets_at.isoformat() if error.resets_at else None)
     except ExtractionUnavailable:
         return _status('unavailable', model)
-    except accounts.AccountError:
-        raise
+    except accounts.AccountError as error:
+        # Only revoked access stops the review; a counter/ledger problem falls back to the local reading.
+        if str(error) == 'access_revoked':
+            raise
+        return _status('unavailable', model)
     except Exception as error:
         from monitoring import capture_error
         capture_error(error, 'gemini_extraction')

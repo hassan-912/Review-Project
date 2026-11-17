@@ -82,6 +82,51 @@ def _compact(text: str) -> str:
     return ''.join(char for char in text if char.isalnum())
 
 
+_DATE_TEXT = re.compile(r'\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\s\-]+[A-Za-z]+\.?[\s\-]+\d{4}')
+_NUMBER_TEXT = re.compile(r'\d+(?:[,.\u066b\u066c]\d+)*')
+
+
+def _ascii(text: str) -> str:
+    text = unicodedata.normalize('NFKC', str(text or ''))
+    return ''.join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
+
+
+def _tokens(text: str) -> list[str]:
+    return [_compact(word) for word in re.findall(r'\w+', _ascii(text))]
+
+
+def _printed(kind: str, value: str, normalized: str | None, page_text: str) -> bool:
+    """The value is printed on the page as a whole date, amount or word sequence, never as part of another."""
+    if not normalized:
+        return False
+    text = _ascii(page_text)
+    if kind == 'date':
+        return normalized in {normalize('date', match) for match in _DATE_TEXT.findall(text)}
+    if kind == 'money':
+        return normalized in {normalize('money', match) for match in _NUMBER_TEXT.findall(text)}
+    target = _compact(value)
+    if len(target) < 3:
+        return False  # too short to tell a real match from a coincidence
+    tokens = _tokens(text)
+    for start in range(len(tokens)):
+        joined = ''
+        for token in tokens[start:]:
+            joined += token
+            if joined == target:
+                return True
+            if len(joined) >= len(target) or not target.startswith(joined):
+                break
+    return False
+
+
+def _same_text(kind: str, local_value, gemini_normalized: str) -> bool:
+    if kind in ('name', 'text'):
+        # "Madrid" vs "Madrid, Spain" or "Anna Tester" vs "Anna Tester, 1 adult" describe the same thing.
+        local, gemini = set(_tokens(str(local_value))), set(_tokens(gemini_normalized))
+        return bool(local and gemini) and (local <= gemini or gemini <= local)
+    return normalize(kind, local_value) == gemini_normalized
+
+
 def _format_problem(doc_type: str, name: str, kind: str, value: str, normalized: str | None) -> str | None:
     if kind == 'date' and normalized is None:
         return f'"{value}" could not be read as a day/month/year date'
@@ -143,9 +188,8 @@ def _basic_checks(b: _Builder):
         problem = _format_problem(b.doc.doc_type, name, b.kinds[name], reading.value, b.normalized[name])
         if problem:
             b.flag(name, problem)
-        value = _compact(reading.value)
         page = reading.page or b.doc.pages[0]
-        if len(value) >= 3 and value in _compact(b.item.page_text(page)):
+        if _printed(b.kinds[name], reading.value, b.normalized[name], b.item.page_text(page)):
             b.confirm(name, f'printed text found on page {page}')
 
 
@@ -166,13 +210,18 @@ def _mrz(b: _Builder):
     if b.doc.doc_type != 'passport' or len(b.doc.mrz_lines) < 2:
         return
     first, second = (line.replace(' ', '').upper() for line in b.doc.mrz_lines[-2:])
+    if first.startswith('P<') and len(first) != 44:
+        # Line 1 ends in < fillers that transcription often miscounts; they carry no data or check digit.
+        first = (first.rstrip('<') + '<' * 44)[:44]
     parsed = parse_td3(first, second)
     b.doc_extras['mrz_status'] = parsed['status']
     targets = ('passport_number', 'date_of_birth', 'expiry_date')
-    if parsed['status'] != 'check_digits_valid':
+    if parsed['status'] == 'mrz_check_failed':
         for name in targets:
             b.flag(name, 'the passport MRZ check digits failed, so the reading is uncertain')
         return
+    if parsed['status'] != 'check_digits_valid':
+        return  # MRZ not transcribed in the standard layout: no evidence either way
     values = parsed['values']
     expected = {'passport_number': normalize('id', values['passport_number']),
                 'date_of_birth': values['date_of_birth_yymmdd'], 'expiry_date': values['expiry_date_yymmdd']}
@@ -224,7 +273,7 @@ def _local(b: _Builder, local_results: list[dict]):
         for name, value in mapped[1].items():
             if name not in b.readings or b.normalized.get(name) is None:
                 continue
-            if normalize(b.kinds[name], value) == b.normalized[name]:
+            if _same_text(b.kinds[name], value, b.normalized[name]):
                 b.confirm(name, 'the local reader read the same value')
             else:
                 b.flag(name, f'the local reader read "{value}"')

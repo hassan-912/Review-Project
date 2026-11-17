@@ -21,7 +21,9 @@ PRICES={
 }
 MODELS=tuple(PRICES)
 DEFAULT_EXTRACTION_MODEL='gemini-3.8-flash'
-DEFAULT_REVIEW_MODEL='gemini-4-hydrogen'
+# Unchanged defaults for existing deployments; set GEMINI_REVIEW_MODEL=gemini-4-hydrogen/carbon to upgrade.
+DEFAULT_REVIEW_MODEL='gemini-3.8-flash'
+DEFAULT_FALLBACK_MODEL='gemini-3.6-flash'
 
 
 def _verified(model):
@@ -37,8 +39,8 @@ def extraction_model():
 def review_models():
     """Review model (GEMINI_MODEL is the older name for it) plus an optional quota-only fallback."""
     primary=_verified(setting('GEMINI_REVIEW_MODEL') or setting('GEMINI_MODEL') or DEFAULT_REVIEW_MODEL)
-    fallback=setting('GEMINI_FALLBACK_MODEL')
-    return tuple(dict.fromkeys((primary,_verified(fallback)) if fallback else (primary,)))
+    fallback=_verified(setting('GEMINI_FALLBACK_MODEL') or DEFAULT_FALLBACK_MODEL)
+    return tuple(dict.fromkeys((primary,fallback)))
 
 
 def configured_model():

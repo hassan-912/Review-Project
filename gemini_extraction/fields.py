@@ -35,11 +35,17 @@ KEY_MAP: dict[str, tuple[str, dict[str, str]]] = {
 }
 
 
-def _hotel_city(location: str | None) -> str | None:
-    """Same rule as local_extraction: exactly one known city named in the location line."""
+def resolve_city(location: str | None, keep_unknown: bool = False) -> str | None:
+    """Exactly one known Schengen city named in the text, title-cased (same rule as local_extraction).
+
+    keep_unknown returns the printed text when no single known city matches, so the existing
+    unknown/non-Schengen city check can still see it.
+    """
     from validator import _SCHENGEN_CITIES
     cities = [city for city in _SCHENGEN_CITIES if re.search(r'\b' + re.escape(city) + r'\b', location or '', re.I)]
-    return cities[0].title() if len(cities) == 1 else None
+    if len(cities) == 1:
+        return cities[0].title()
+    return (location or None) if keep_unknown else None
 
 
 
@@ -58,7 +64,7 @@ def local_values(record: dict) -> tuple[str, dict[str, object]] | None:
         if salary:
             fields['monthly_salary'] = salary
     if record['category'] == 'hotel':
-        city = _hotel_city(_text(_value(record, 'location')))
+        city = resolve_city(_text(_value(record, 'location')))
         if city:
             fields['city'] = city
         if 'check_in' in fields and 'check_out' in fields:
