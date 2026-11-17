@@ -85,3 +85,9 @@ FIELD_LABELS = {
 }
 for _key, (_en, _ar) in FIELD_LABELS.items():
     _add('xfield_' + _key, _en, _ar)
+_add('extracted_show_on_document', 'Show a value on the document', 'اعرض قيمة على المستند')
+_add('extracted_no_fields', 'No values were read from this document.', 'لم تُقرأ أي قيم من هذا المستند.')
+_add('cost_col_purpose', 'Purpose', 'الغرض')
+_add('cost_purpose_extraction', 'Extraction', 'قراءة المستندات')
+_add('cost_purpose_review', 'Review', 'المراجعة')
+_add('cost_context_inline_file', 'Whole file sent to Gemini', 'الملف كاملاً أُرسل إلى Gemini')

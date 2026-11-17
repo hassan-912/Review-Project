@@ -111,6 +111,8 @@ def check_receipt(result):
 def render_report_view(result,lang='en',authorize_narrative=None,run_narrative=None):
     data,issues=result['extraction'],result['issues']
     render_findings(issues,result,lang)
+    from extraction_view import render_extracted_data
+    render_extracted_data(result,lang)
     if result.get('converted_sources'):st.caption(t('converted_copy_note',lang))
     from narrative_reviewer.ui import render_narrative_review
     render_narrative_review(result,lang,authorize_narrative,run_narrative)

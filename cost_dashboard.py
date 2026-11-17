@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 import accounts
 from i18n import t
+import gemini_strings  # noqa: F401  (purpose and inline-file labels)
 from gemini_usage import MODELS,exchange_snapshot,pricing_snapshot,provider_usage,cost_snapshot
 from settings import setting
 
@@ -27,7 +28,8 @@ def file_rows(rows):
             if output is None and item.get('output_tokens') is not None and item.get('thinking_tokens') is not None:
                 output=item['output_tokens']+item['thinking_tokens']
             files.append({**item,'user':row['username'] or row['user_id'],'model':row['model'],
-                'date':row['created_at'],'review_id':row['review_id'],'billable_output_tokens':output})
+                'date':row['created_at'],'review_id':row['review_id'],'event_id':row.get('id'),
+                'purpose':row.get('purpose') or 'review','billable_output_tokens':output})
     return files
 
 
@@ -107,7 +109,8 @@ def render_cost_rows(rows,lang):
     st.caption(t('cost_rates_note',lang))
     allocations=file_rows(rows)
     files_by_review={}
-    for item in allocations:files_by_review.setdefault(item['review_id'],[]).append(item)
+    # One review can now have two ledger rows (extraction + review): group files by ledger row.
+    for item in allocations:files_by_review.setdefault((item['review_id'],item['event_id']),[]).append(item)
     for label,data in (('cost_avg_review',rows),('cost_avg_file',allocations)):
         st.subheader(t(label,lang))
         with st.container(horizontal=True):
@@ -123,12 +126,13 @@ def render_cost_rows(rows,lang):
         for key in ('input_tokens','billable_output_tokens','cost_egp'):stats[key]+=float(row.get(key) or 0)
         stats['unknown']+=int(not row['usage_known'] or row.get('cost_egp') is None)
         stamp=datetime.fromisoformat(row['created_at'].replace('Z','+00:00')).astimezone(ZoneInfo('Africa/Cairo')).strftime('%Y-%m-%d %H:%M')
-        displayed.append(dict(user=user,date=stamp,review_id=row['review_id'],status=t(row['status'],lang),
+        purpose=t('cost_purpose_'+(row.get('purpose') or 'review'),lang)
+        displayed.append(dict(user=user,date=stamp,review_id=row['review_id'],purpose=purpose,status=t(row['status'],lang),
             model=row['model'],input_tokens=row.get('input_tokens'),output_tokens=row.get('output_tokens'),
             thinking_tokens=row.get('thinking_tokens'),cached_input_tokens=row.get('cached_input_tokens'),
             cost_usd=row.get('cost_usd'),cost_egp=row.get('cost_egp'),usd_egp=row.get('usd_egp'),fx_date=row.get('fx_date')))
-        for item in files_by_review.get(row['review_id'],[]):
-            files.append(dict(user=user,date=stamp,review_id=row['review_id'],filename=item['filename'],
+        for item in files_by_review.get((row['review_id'],row.get('id')),[]):
+            files.append(dict(user=user,date=stamp,review_id=row['review_id'],purpose=purpose,filename=item['filename'],
                 model=row['model'],fallback_from=item.get('fallback_from'),
                 context_mode=t('cost_context_'+item['context_mode'],lang),input_tokens=item.get('input_tokens'),output_tokens=item.get('output_tokens'),
                 thinking_tokens=item.get('thinking_tokens'),billable_output_tokens=item.get('billable_output_tokens'),cost_egp=item.get('cost_egp')))

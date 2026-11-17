@@ -15,6 +15,7 @@ def disable_live_error_reporting(monkeypatch):
     # Tests never touch the shared Gemini request counter; individual tests may override this.
     import accounts
     monkeypatch.setattr(accounts,'take_gemini_request',lambda *args:{'allowed':True,'wait_seconds':0,'left_today':20})
+    monkeypatch.setattr(accounts,'gemini_requests_left',lambda *args:{'left_today':20,'limit':20,'resets_at':None})
 
 
 @pytest.fixture

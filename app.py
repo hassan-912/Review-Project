@@ -386,6 +386,9 @@ def render_upload_ui():
     if not render_review_scope():
         st.session_state.review_requested=False
         return None
+    if st.session_state.get('visa_program')!='usa':
+        from extraction_view import render_requests_left
+        render_requests_left(st.session_state.lang)
     with st.form('review_input',clear_on_submit=False,enter_to_submit=False,border=False):
         values=_render_upload_fields()
         run,clear=st.columns([3,1])
