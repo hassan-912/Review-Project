@@ -14,6 +14,9 @@ from tests.test_gemini_usage import setup_service
 def model_settings(monkeypatch):
     monkeypatch.setattr(api,'setting',lambda key:'test-key')
     monkeypatch.setattr(api,'configured_models',lambda:('gemini-3.8-flash','gemini-3.6-flash'))
+    # The service reads the same review-model settings; the default review model is now gemini-4-hydrogen.
+    models={'GEMINI_REVIEW_MODEL':'gemini-3.8-flash','GEMINI_FALLBACK_MODEL':'gemini-3.6-flash'}
+    monkeypatch.setattr(gemini_usage,'setting',lambda key,default='':models.get(key,default))
 
 
 def test_quota_switches_once_and_returns_actual_model(monkeypatch,packet):

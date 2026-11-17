@@ -6,32 +6,60 @@ import math
 from settings import setting
 
 
-MODELS=('gemini-3.8-flash','gemini-3.6-flash')
+PRICE_SOURCE='https://ai.google.dev/gemini-api/docs/pricing'
+_UTC=timezone.utc
+_FLASH=[(None,dict(input_rate=.75,cached_rate=.075,output_rate=3.75)),
+        (datetime(2027,1,1,tzinfo=_UTC),dict(input_rate=1.5,cached_rate=.15,output_rate=7.5))]
+# Paid Standard rates per 1M tokens, checked against Google's pricing page on 2026-11-17.
+# Each entry applies from its date. Never reprice saved events when these change.
+PRICES={
+    'gemini-3.8-flash':_FLASH,
+    'gemini-3.6-flash':_FLASH,
+    'gemini-4-hydrogen':[(None,dict(input_rate=1.5,cached_rate=.075,output_rate=7.5))],
+    'gemini-4-carbon':[(None,dict(input_rate=2.0,cached_rate=.10,output_rate=10.0)),
+                       (datetime(2026,12,1,tzinfo=_UTC),dict(input_rate=4.0,cached_rate=.20,output_rate=20.0))],
+}
+MODELS=tuple(PRICES)
+DEFAULT_EXTRACTION_MODEL='gemini-3.8-flash'
+DEFAULT_REVIEW_MODEL='gemini-4-hydrogen'
 
 
-def configured_model():
-    model=setting('GEMINI_MODEL','gemini-3.8-flash')
-    if model not in MODELS:
+def _verified(model):
+    if model not in PRICES:
         raise ValueError('Configure verified pricing before changing the Gemini model')
     return model
 
 
+def extraction_model():
+    return _verified(setting('GEMINI_EXTRACTION_MODEL') or DEFAULT_EXTRACTION_MODEL)
+
+
+def review_models():
+    """Review model (GEMINI_MODEL is the older name for it) plus an optional quota-only fallback."""
+    primary=_verified(setting('GEMINI_REVIEW_MODEL') or setting('GEMINI_MODEL') or DEFAULT_REVIEW_MODEL)
+    fallback=setting('GEMINI_FALLBACK_MODEL')
+    return tuple(dict.fromkeys((primary,_verified(fallback)) if fallback else (primary,)))
+
+
+def configured_model():
+    return review_models()[0]
+
+
 def configured_models():
-    primary=configured_model()
-    fallback=setting('GEMINI_FALLBACK_MODEL','gemini-3.6-flash')
-    if fallback not in MODELS:raise ValueError('Configure verified pricing before changing the Gemini fallback model')
-    return tuple(dict.fromkeys((primary,fallback)))
+    return review_models()
 
 
-def pricing_snapshot(now=None,model=None):
-    now=now or datetime.now(timezone.utc)
-    if model is not None and model not in MODELS:raise ValueError('Unverified Gemini model price')
-    # Both Flash models use these standard paid rates, checked 2026-10-28.
-    # Never reprice saved events when changing the active/fallback model.
-    later=now>=datetime(2027,1,1,tzinfo=timezone.utc)
-    return dict(input_rate=1.5 if later else .75,cached_rate=.15 if later else .075,
-                output_rate=7.5 if later else 3.75,
-                price_source='https://ai.google.dev/gemini-api/docs/pricing')
+def require_paid_tier():
+    """Free-tier content is used to improve Google products; client files need a paid project."""
+    if (setting('GEMINI_BILLING_TIER') or '').strip().casefold()!='paid':
+        raise ValueError('gemini_free_tier_blocked')
+
+
+def pricing_snapshot(now=None,model=DEFAULT_EXTRACTION_MODEL):
+    now=now or datetime.now(_UTC)
+    if model not in PRICES:raise ValueError('Unverified Gemini model price')
+    rates=[rate for start,rate in PRICES[model] if start is None or now>=start][-1]
+    return dict(rates,price_source=PRICE_SOURCE)
 
 
 def exchange_snapshot():
