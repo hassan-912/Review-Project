@@ -16,7 +16,7 @@ FIELDS: dict[str, dict[str, str]] = {
     'passport': {**_PERSON, 'passport_number': 'id', 'nationality': 'text', 'sex': 'text',
                  'date_of_birth': 'date', 'place_of_birth': 'text', 'issue_date': 'date',
                  'expiry_date': 'date', 'national_id_number': 'id'},
-    'national_id': {'full_name_ar': 'name', 'national_id_number': 'id', 'date_of_birth': 'date',
+    'national_id': {'full_name': 'name', 'national_id_number': 'id', 'date_of_birth': 'date',
                     'expiry_date': 'date'},
     'application_form': {**_PERSON, 'date_of_birth': 'date', 'place_of_birth': 'text',
                          'passport_number': 'id', 'passport_issue': 'date', 'passport_expiry': 'date',
