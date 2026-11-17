@@ -94,7 +94,10 @@ def render_extracted_data(result: dict, lang: str = 'en') -> None:
             if not document['fields']:
                 st.caption(t('extracted_no_fields', lang))
                 continue
-            st.dataframe(rows(document, lang), hide_index=True, key=f'extracted_table_{index}')
+            # Field, value and confidence stay pinned so they remain visible on phones and in RTL.
+            pinned = {t(key, lang): st.column_config.TextColumn(pinned=True)
+                      for key in ('extracted_col_field', 'extracted_col_value', 'extracted_col_confidence')}
+            st.dataframe(rows(document, lang), hide_index=True, column_config=pinned, key=f'extracted_table_{index}')
             _show_on_document(document, result, lang, index)
 
 
