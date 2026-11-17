@@ -79,7 +79,7 @@ def normalize(kind: str, value) -> str | None:
     if kind == 'id':
         return ''.join(char for char in _ascii_digits(text).upper() if char.isalnum()) or None
     # name / text: case, spacing, punctuation and Arabic letter-form variants are not extraction errors.
-    text = re.sub(r'[ً-ٰٟـ]', '', _ascii_digits(text).casefold())
+    text = re.sub('[\u064b-\u065f\u0670\u0640]', '', _ascii_digits(text).casefold())  # harakat, tatweel
     text = text.translate(str.maketrans({'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ى': 'ي', 'ة': 'ه'}))
     words = re.findall(r'\w+', text)
     return ' '.join(words) or None
