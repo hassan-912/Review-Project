@@ -13,7 +13,7 @@ CATEGORIES = (
     "passport", "visa_form", "cover_letter", "hotel", "flight",
     "insurance", "employment", "travel_plan", "bank_statement", "appointment", "supporting",
 )
-SCHEMA_VERSION = "review-v11-multiformat-financial"
+SCHEMA_VERSION = "review-v12-gemini-extraction"
 SPAIN_UPLOAD_SLOTS = ("national_id_translation", "bank_declaration")
 USA_CATEGORIES = ('ds160','hotel','passport','client_form')
 

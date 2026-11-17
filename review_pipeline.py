@@ -11,7 +11,8 @@ from source_checks import printed_form_checks, translation_date_checks, reservat
 from finance_review import grounded_financial_data, assess_budget, exchange_rates,extract_booking_costs
 
 
-def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None):
+def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None):
+    """gemini: optional dict(client, session, attempt_id, on_wait) to read every document with Gemini."""
     from document_ingestion import normalize_uploads
     uploaded_files,conversions=normalize_uploads(uploaded_files)
     submitted_files=uploaded_files
@@ -24,6 +25,12 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     if extraction_cache is not None:extraction_options['cache']=extraction_cache
     if review_country is not None:extraction_options['review_country']=review_country
     extraction = extract_documents(uploaded_files,**extraction_options)
+    gemini_status=None
+    if gemini is not None:
+        # Gemini reads every document; validated values replace the local reading before any check.
+        # Any problem leaves the local reading in place and is reported on the report screen.
+        import gemini_extraction
+        gemini_status=gemini_extraction.run_extraction(uploaded_files,extraction,**gemini)
     from appointment_review import ground_appointments
     ground_appointments(extraction, uploaded_files)
     extract_booking_costs(extraction,uploaded_files)
@@ -70,6 +77,8 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     step(5)
     return {"extraction":extraction, "issues":issues, "biz_result":business, "score":score,
             "lang":lang, "engine":"local_python_ocr", "writing":writing,
+            "extraction_engine":'gemini' if gemini_status and gemini_status.get('status')=='completed' else 'local',
+            "gemini_extraction":gemini_status,
             "quality":quality,"source_files":uploaded_files,"budget":budget,"exchange_snapshot":rates,
             "provenance":extraction.review_provenance,
             "converted_sources":conversions,

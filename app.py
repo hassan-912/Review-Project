@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 VISA_PROGRAMS = ('schengen', 'canada', 'usa', 'uk')
 SCHENGEN_COUNTRIES = ('spain', 'france', 'germany', 'italy', 'netherlands', 'sweden', 'belgium', 'greece')
 TRIP_TYPES = ('tourism','business')
-LOCAL_ENGINE_VERSION = 'local-v20-usa-booking-dates'
+LOCAL_ENGINE_VERSION = 'local-v21-gemini-extraction'
 # Display snapshots are refreshed every 15 seconds by the background watchdog.
 # Submitted work still bypasses them and checks live access/service controls.
 DISPLAY_SNAPSHOT_SECONDS = 30
@@ -474,6 +474,7 @@ def review_documents(*args,**kwargs):
     if st.session_state.get('visa_program')=='usa':
         from usa_review import review_documents as run
         kwargs.pop('review_country',None)
+        kwargs.pop('gemini',None)
     else:
         from review_pipeline import review_documents as run
     return run(*args,**kwargs)
@@ -517,9 +518,16 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             document_cache=st.session_state.get('document_cache')
             if force_refresh or not isinstance(document_cache,DocumentCache) or document_cache.version!=LOCAL_ENGINE_VERSION:
                 st.session_state.document_cache=DocumentCache(version=LOCAL_ENGINE_VERSION)
+            gemini=None
+            if st.session_state.get('visa_program')!='usa':
+                import gemini_strings  # noqa: F401  (registers the Gemini extraction strings)
+                def gemini_wait(seconds):
+                    progress.info(t('gemini_wait',seconds=seconds))
+                # Gemini reads every document for this attempt; the local reading stays as the fallback.
+                gemini=dict(client=client,session=session,attempt_id=attempt_id,on_wait=gemini_wait)
             result=review_documents(uploaded_files,lang=st.session_state.lang,progress=update,
                                     extraction_cache=st.session_state.document_cache,
-                                    review_country=st.session_state.get('schengen_country','spain'))
+                                    review_country=st.session_state.get('schengen_country','spain'),gemini=gemini)
             if len(cache)>=3:
                 cache.pop(next(iter(cache)))
             cache[key]=(now,result.copy())
