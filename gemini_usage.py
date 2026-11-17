@@ -52,9 +52,13 @@ def configured_models():
 
 
 def require_paid_tier():
-    """Free-tier content is used to improve Google products; client files need a paid project."""
-    if (setting('GEMINI_BILLING_TIER') or '').strip().casefold()!='paid':
-        raise ValueError('gemini_free_tier_blocked')
+    """Free-tier content is used to improve Google products; client files need a paid project,
+    unless the office has explicitly accepted that with GEMINI_ALLOW_FREE_TIER=yes."""
+    if (setting('GEMINI_BILLING_TIER') or '').strip().casefold()=='paid':
+        return
+    if (setting('GEMINI_ALLOW_FREE_TIER') or '').strip().casefold()=='yes':
+        return
+    raise ValueError('gemini_free_tier_blocked')
 
 
 def pricing_snapshot(now=None,model=DEFAULT_EXTRACTION_MODEL):

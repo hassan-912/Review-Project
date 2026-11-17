@@ -51,3 +51,11 @@ def test_free_tier_blocks_client_files(monkeypatch):
         g.require_paid_tier()
     settings(monkeypatch, {'GEMINI_BILLING_TIER': 'Paid'})
     g.require_paid_tier()
+
+
+def test_free_tier_needs_an_explicit_yes(monkeypatch):
+    settings(monkeypatch, {'GEMINI_ALLOW_FREE_TIER': 'true'})
+    with pytest.raises(ValueError, match='gemini_free_tier_blocked'):
+        g.require_paid_tier()
+    settings(monkeypatch, {'GEMINI_ALLOW_FREE_TIER': 'Yes'})
+    g.require_paid_tier()
