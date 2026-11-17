@@ -40,9 +40,18 @@ def test_pdf_text_is_kept_per_page_and_pdf_sent_unchanged():
     assert 'ABC123' in item.page_text(1) and 'ABC123' in item.page_text(2)
 
 
+def test_scans_are_not_ocrd_unless_enabled(monkeypatch):
+    calls = []
+    monkeypatch.setattr(payload, '_ocr_text', lambda image: calls.append(1) or 'OCR TEXT')
+    monkeypatch.setattr(payload, '_ocr_enabled', lambda: False)
+    [item] = payload.prepare_files({'passport': [('scan.png', png(800, 600))]})
+    assert item.page_text(1) == '' and calls == []
+
+
 def test_page_text_falls_back_to_local_ocr_only_when_asked(monkeypatch):
     calls = []
     monkeypatch.setattr(payload, '_ocr_text', lambda image: calls.append(1) or 'OCR TEXT')
+    monkeypatch.setattr(payload, '_ocr_enabled', lambda: True)
     [item] = payload.prepare_files({'passport': [('scan.png', png(800, 600))]})
     assert calls == []
     assert item.page_text(1) == 'OCR TEXT' and item.page_text(1) == 'OCR TEXT'

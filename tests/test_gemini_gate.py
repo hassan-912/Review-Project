@@ -54,7 +54,7 @@ def test_retries_only_when_nothing_was_generated(rpc):
                httpx.Response(200, json={'candidates': [{}]})]
     slept = []
     response, payload = gemini_gate.send(client_returning(replies), 'm', 'extraction', {}, 'k', wait=slept.append)
-    assert response.status_code == 200 and payload == {'candidates': [{}]}
+    assert response.status_code == 200 and payload['candidates'] == [{}] and payload['_timing']['sent_bytes'] == 2
     assert rpc.calls == 3 and slept == [2, 4]
 
 
@@ -82,3 +82,31 @@ def test_retry_stops_when_no_retries_requested(rpc):
     replies = [httpx.Response(429, json={})]
     response, _ = gemini_gate.send(client_returning(replies), 'm', 'review', {}, 'k', wait=lambda seconds: None, attempts=1)
     assert response.status_code == 429 and rpc.calls == 1
+
+
+def sse(*chunks):
+    import json
+    body = ''.join('data: ' + json.dumps(chunk) + '\r\n\r\n' for chunk in chunks)
+    return httpx.Response(200, content=body.encode(), headers={'content-type': 'text/event-stream'})
+
+
+def test_stream_joins_chunks_and_skips_thoughts(rpc):
+    seen = []
+    def handler(request):
+        seen.append(request)
+        return sse({'candidates': [{'content': {'parts': [{'text': 'plan', 'thought': True}]}}]},
+                   {'candidates': [{'content': {'parts': [{'text': '{"documents":'}]}}]},
+                   {'candidates': [{'content': {'parts': [{'text': ' []}'}]}, 'finishReason': 'STOP'}],
+                    'usageMetadata': {'promptTokenCount': 5, 'candidatesTokenCount': 2}})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    response, payload = gemini_gate.send(client, 'gemini-3.8-flash', 'extraction', {'a': 1}, 'k', stream=True, wait=lambda s: None)
+    assert 'streamGenerateContent' in str(seen[0].url) and 'alt=sse' in str(seen[0].url)
+    assert payload['candidates'][0] == {'finishReason': 'STOP', 'content': {'parts': [{'text': '{"documents": []}'}]}}
+    assert payload['usageMetadata']['promptTokenCount'] == 5 and payload['_timing']['first_chunk_s'] is not None
+
+
+def test_stream_error_status_is_retried_like_a_normal_request(rpc):
+    replies = [httpx.Response(503, json={}), sse({'candidates': [{'content': {'parts': [{'text': 'x'}]}, 'finishReason': 'STOP'}]})]
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: replies.pop(0)))
+    response, payload = gemini_gate.send(client, 'm', 'extraction', {}, 'k', stream=True, wait=lambda s: None)
+    assert response.status_code == 200 and rpc.calls == 2

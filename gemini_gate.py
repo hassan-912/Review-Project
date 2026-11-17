@@ -5,6 +5,7 @@ so per-minute and per-day limits hold across all staff and server workers.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import datetime
@@ -91,14 +92,68 @@ def _json(response: httpx.Response) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+STREAM_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse'
+MAX_STREAM_SECONDS = 600
+MAX_STREAM_BYTES = 2_000_000
+
+
+def _collect_stream(response: httpx.Response, started: float) -> dict:
+    """Join server-sent chunks into the same shape as a generateContent reply, plus timings."""
+    texts, finish, usage, first, size = [], None, None, None, 0
+    for line in response.iter_lines():
+        if not line.startswith('data:'):
+            continue
+        if first is None:
+            first = time.monotonic() - started
+        if time.monotonic() - started > MAX_STREAM_SECONDS:
+            raise httpx.ReadTimeout('Gemini stream exceeded its total time limit')
+        try:
+            chunk = json.loads(line[5:].strip())
+        except ValueError:
+            continue
+        candidate = (chunk.get('candidates') or [{}])[0]
+        for part in (candidate.get('content') or {}).get('parts') or []:
+            if part.get('text') and not part.get('thought'):
+                texts.append(part['text'])
+                size += len(part['text'])
+        if size > MAX_STREAM_BYTES:
+            raise ValueError('Gemini response exceeds the safe size')
+        finish = candidate.get('finishReason') or finish
+        usage = chunk.get('usageMetadata') or usage
+    payload = {'_timing': {'first_chunk_s': round(first, 1) if first is not None else None,
+                           'total_s': round(time.monotonic() - started, 1)}}
+    if texts or finish:
+        payload['candidates'] = [{'finishReason': finish, 'content': {'parts': [{'text': ''.join(texts)}]}}]
+    if usage:
+        payload['usageMetadata'] = usage
+    return payload
+
+
 def send(client: httpx.Client, model: str, purpose: str, body: dict, api_key: str, *, wait=None,
-         on_wait=None, attempts: int = 3, retry_on=(429, 500, 503)) -> tuple[httpx.Response, dict]:
-    """POST through the gate. Re-send only if Google returned neither candidates nor usage."""
+         on_wait=None, attempts: int = 3, retry_on=(429, 500, 503), stream: bool = False) -> tuple[httpx.Response, dict]:
+    """POST through the gate. Re-send only if Google returned neither candidates nor usage.
+
+    stream=True reads the reply as Google writes it, so a slow but working reply is never cut off
+    by a single read timeout; the reply is returned in the same shape as a normal request.
+    """
     wait = wait or time.sleep
+    headers = {'x-goog-api-key': api_key}
+    sent_bytes = len(json.dumps(body))
     for attempt in range(attempts):
         take_slot(model, purpose, wait=wait, on_wait=on_wait)
-        response = client.post(GEMINI_URL.format(model=model), headers={'x-goog-api-key': api_key}, json=body)
-        payload = _json(response)
+        started = time.monotonic()
+        if stream:
+            with client.stream('POST', STREAM_URL.format(model=model), headers=headers, json=body) as response:
+                if response.status_code == 200:
+                    payload = _collect_stream(response, started)
+                else:
+                    response.read()
+                    payload = _json(response)
+        else:
+            response = client.post(GEMINI_URL.format(model=model), headers=headers, json=body)
+            payload = _json(response)
+        payload.setdefault('_timing', {'first_chunk_s': None, 'total_s': round(time.monotonic() - started, 1)})
+        payload['_timing']['sent_bytes'] = sent_bytes
         generated = bool(payload.get('candidates') or payload.get('usageMetadata'))
         if response.status_code not in retry_on or generated or attempt + 1 == attempts:
             return response, payload

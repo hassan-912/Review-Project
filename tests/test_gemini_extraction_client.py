@@ -30,6 +30,14 @@ def gemini_reply(documents, unreadable=()):
             'usageMetadata': {'promptTokenCount': 900, 'candidatesTokenCount': 300, 'thoughtsTokenCount': 20, 'cachedContentTokenCount': 0}}
 
 
+def streamed(payload, status=200):
+    """Extraction reads replies as a stream of server-sent events."""
+    if status != 200:
+        return httpx.Response(status, json=payload)
+    return httpx.Response(200, content=('data: ' + json.dumps(payload) + '\r\n\r\n').encode(),
+                          headers={'content-type': 'text/event-stream'})
+
+
 PASSPORT = {'file_id': 'F1', 'pages': [1], 'doc_type': 'passport', 'language': 'en',
             'fields': [{'name': 'passport_number', 'value': 'A12345678', 'page': 1, 'quote': 'Passport No. A12345678'}]}
 
@@ -42,11 +50,11 @@ def test_request_has_every_file_schema_and_extraction_model(paid):
     seen = []
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, json=gemini_reply([PASSPORT]))
+        return streamed(gemini_reply([PASSPORT]))
     reply = run(handler)
     [request] = seen
     body = json.loads(request.content)
-    assert request.url.path.endswith('/gemini-3.8-flash:generateContent') and request.headers['x-goog-api-key'] == 'test-key'
+    assert request.url.path.endswith('/gemini-3.8-flash:streamGenerateContent') and request.headers['x-goog-api-key'] == 'test-key'
     assert sum('inlineData' in part for part in body['contents'][0]['parts']) == 2
     assert 'documents' in body['generationConfig']['responseFormat']['text']['schema']['properties']
     assert reply.documents[0].fields[0].value == 'A12345678'
@@ -54,12 +62,12 @@ def test_request_has_every_file_schema_and_extraction_model(paid):
 
 def test_reply_with_unknown_file_id_is_rejected(paid):
     with pytest.raises(extraction.ExtractionUnavailable):
-        run(lambda request: httpx.Response(200, json=gemini_reply([{**PASSPORT, 'file_id': 'F9'}])))
+        run(lambda request: streamed(gemini_reply([{**PASSPORT, 'file_id': 'F9'}])))
 
 
 def test_unknown_field_names_are_dropped_not_fatal(paid):
     document = {**PASSPORT, 'fields': PASSPORT['fields'] + [{'name': 'check_in', 'value': '21/11/2026'}]}
-    reply = run(lambda request: httpx.Response(200, json=gemini_reply([document])))
+    reply = run(lambda request: streamed(gemini_reply([document])))
     assert [reading.name for reading in reply.documents[0].fields] == ['passport_number']
     assert 'check_in' in reply.limitations[0] and 'passport.pdf' in reply.limitations[0]
 
@@ -69,7 +77,7 @@ def test_usage_is_recorded_before_validation_fails(paid):
     broken = gemini_reply([PASSPORT])
     broken['candidates'][0]['content']['parts'][0]['text'] = '{"documents": "not a list"}'
     with pytest.raises(extraction.ExtractionUnavailable):
-        run(lambda request: httpx.Response(200, json=broken), usage)
+        run(lambda request: streamed(broken), usage)
     assert usage[0]['input_tokens'] == 900
 
 
@@ -77,7 +85,7 @@ def test_cut_off_reply_is_unavailable(paid):
     reply = gemini_reply([PASSPORT])
     reply['candidates'][0]['finishReason'] = 'MAX_TOKENS'
     with pytest.raises(extraction.ExtractionUnavailable):
-        run(lambda request: httpx.Response(200, json=reply))
+        run(lambda request: streamed(reply))
 
 
 def test_free_tier_sends_nothing(paid):
@@ -90,5 +98,25 @@ def test_free_tier_sends_nothing(paid):
 
 def test_pages_outside_the_file_are_clamped(paid):
     document = {**PASSPORT, 'pages': [1, 7]}
-    reply = run(lambda request: httpx.Response(200, json=gemini_reply([document])))
+    reply = run(lambda request: streamed(gemini_reply([document])))
     assert reply.documents[0].pages == [1]
+
+
+def test_files_are_split_into_parallel_requests_and_partial_failures_keep_the_rest(paid):
+    paid['GEMINI_FILES_PER_REQUEST'] = '1'
+    def handler(request):
+        body = json.loads(request.content)
+        labels = [part['text'] for part in body['contents'][0]['parts'] if part.get('text', '').startswith('File ')]
+        if labels == ['File F2 (upload slot: hotel, 1 page)']:
+            return streamed({'error': {}}, status=400)
+        return streamed(gemini_reply([PASSPORT]))
+    usage = []
+    reply = run(handler, usage)
+    assert [document.file_id for document in reply.documents] == ['F1']
+    assert any('hotel.jpg' in note and 'local reading was kept' in note for note in reply.limitations)
+    assert len(reply.timings) == 2 and len(usage) == 2
+
+
+def test_all_requests_failing_is_unavailable(paid):
+    with pytest.raises(extraction.ExtractionUnavailable):
+        run(lambda request: streamed({'error': {}}, status=400))

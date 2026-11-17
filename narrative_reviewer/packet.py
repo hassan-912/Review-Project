@@ -8,6 +8,8 @@ from .contracts import Packet, packet_digest
 
 MAX_TOTAL_CHARS = 240000
 MAX_PAGES = 180
+# Stay under the packet's 12 MiB inline PDF limit; files beyond it are read with local OCR instead.
+VISUAL_BUDGET = 11 * 1024 * 1024
 
 
 def _bilingual_lines(raw):
@@ -99,8 +101,10 @@ def _extracted_pages(name, categories, data):
     return pages or [dict(number=1,text='',method='unreadable',provisional=True)]
 
 
-def build_packet(uploaded, data=None, country='unknown', language='en', original_uploads=None, ocr=True, rates=None, converted_sources=None):
-    documents=[]; attachments=[]; notes=[]; roles={}; total_chars=0; total_pages=0
+def build_packet(uploaded, data=None, country='unknown', language='en', original_uploads=None, ocr=True, rates=None, converted_sources=None, visual_scans=False):
+    """visual_scans: send scanned bank/supporting pages to Gemini as the PDF itself instead of first
+    reading them with local OCR (slow on office hardware). Used when the office allows Gemini to see files."""
+    documents=[]; attachments=[]; notes=[]; roles={}; total_chars=0; total_pages=0; attached_bytes=0
     for category,group in (original_uploads or uploaded).items():
         for _,raw in group:
             roles.setdefault(sha256(raw).hexdigest(),set()).add(category)
@@ -114,6 +118,8 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
             detected={r.get('category') for r in getattr(data,'local_results',[]) if r.get('source_file')==name}
             categories=sorted(roles.get(digest,{category}) | (detected & REFERENCE_CATEGORIES))
             converted=(converted_sources or {}).get(digest)
+            visual_allowed=bool(set(categories)&{'bank_statement','supporting'}) and not bool(set(categories)&{'passport','visa_form','hotel','flight','insurance','employment','cover_letter','travel_plan'})
+            fits=attached_bytes+len(raw)<=VISUAL_BUDGET
             def read_source():
                 if converted and converted['text'] and not converted['has_images']:
                     text=converted['text'];parts=[]
@@ -123,7 +129,8 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
                         parts.append(dict(number=len(parts)+1,text=text[:end],method='native_text',provisional=False))
                         text=text[end:].lstrip('\n')
                     return len(parts),parts
-                return _read_pages(name,raw,category,ocr)
+                # Scans that will be attached as PDFs skip local OCR; native PDF text is still read.
+                return _read_pages(name,raw,category,ocr and not (visual_scans and visual_allowed and fits))
             extracted=bool(set(categories)&REFERENCE_CATEGORIES) and not ('supporting' in categories and not set(categories)&{'passport','visa_form','hotel','flight','insurance','employment'})
             mode='extracted_fields' if extracted else 'full_text'
             if extracted:
@@ -148,7 +155,6 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
                     count,pages=1,[dict(number=1,text='',method='unreadable',provisional=True)]
                 if len(pages)!=count:
                     notes.append(f'{name}: not every narrative/supporting page could be included.')
-            visual_allowed=bool(set(categories)&{'bank_statement','supporting'}) and not bool(set(categories)&{'passport','visa_form','hotel','flight','insurance','employment','cover_letter','travel_plan'})
             visual_needed=any(p['provisional'] or not p['text'].strip() for p in pages)
             if visual_allowed and visual_needed:
                 import base64
@@ -157,6 +163,7 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
                     raw=text_pdf('',[raw]);digest=sha256(raw).hexdigest()
                     count=1
                 attachments.append(dict(document_id=f'd{len(documents)+1}',data=base64.b64encode(raw).decode()))
+                attached_bytes+=len(raw)
                 for page in pages:
                     if not page['text'].strip():page['method']='pdf_visual'
                 mode='pdf_visual'

@@ -34,14 +34,21 @@ def _ocr_text(image_bytes: bytes) -> str:
     return '\n'.join(line['text'] for line in _bilingual_lines(image_bytes))
 
 
+def _ocr_enabled() -> bool:
+    """Local OCR of scans for the "printed on the page" check costs minutes on office laptops.
+    Off by default: scanned values can still reach high confidence through the MRZ or the local readers."""
+    from settings import setting
+    return (setting('GEMINI_GROUNDING_OCR') or '').strip().casefold() == 'yes'
+
+
 def _read_page(item: SourceFile, page: int) -> str:
     if item.mime != 'application/pdf':
-        return _ocr_text(item.data) if page == 1 else ''
+        return _ocr_text(item.data) if page == 1 and _ocr_enabled() else ''
     with pymupdf.open(stream=item.data, filetype='pdf') as pdf:
         if not 1 <= page <= len(pdf):
             return ''
         text = pdf[page - 1].get_text()
-        if len(text.strip()) >= 30:
+        if len(text.strip()) >= 30 or not _ocr_enabled():
             return text
         return _ocr_text(pdf[page - 1].get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False).tobytes('png'))
 
@@ -84,13 +91,13 @@ def prepare_files(uploaded: dict[str, list[tuple[str, bytes]]], limit_bytes: int
     return files
 
 
-def batches(files: list[SourceFile], limit_bytes: int) -> list[list[SourceFile]]:
-    """As few requests as possible, in upload order; a file is never split across requests."""
+def batches(files: list[SourceFile], limit_bytes: int, max_files: int | None = None) -> list[list[SourceFile]]:
+    """Requests of at most max_files files and limit_bytes, in upload order; a file is never split."""
     groups: list[list[SourceFile]] = []
     size = 0
     for item in files:
         encoded = len(item.data) * 4 // 3
-        if groups and size + encoded <= limit_bytes:
+        if groups and size + encoded <= limit_bytes and (max_files is None or len(groups[-1]) < max_files):
             groups[-1].append(item)
             size += encoded
         else:

@@ -81,6 +81,7 @@ def run_extraction(uploaded, data, *, client, session, attempt_id, on_wait=None)
         complete = True
         after = gemini_gate.requests_left(model)
         return _status('completed', model, documents=[asdict(doc) for doc in docs], requests_left=after['left_today'],
+                       timings=reply.timings,
                        resets_at=after['resets_at'].isoformat() if after['resets_at'] else None)
     except gemini_gate.DailyLimitReached as error:
         return _status('daily_limit', model, resets_at=error.resets_at.isoformat() if error.resets_at else None)

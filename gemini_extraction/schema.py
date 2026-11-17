@@ -79,6 +79,7 @@ class ExtractionReply(_Strict):
     documents: list[ExtractedDocument] = Field(default_factory=list)
     unreadable: list[Unreadable] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list, description='Filled locally, not by the model')
+    timings: list[dict] = Field(default_factory=list, description='Per-request timings, filled locally (no content)')
 
 
 class ModelReply(_Strict):

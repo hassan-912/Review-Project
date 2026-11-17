@@ -5,10 +5,21 @@ from settings import setting
 from .packet import build_packet
 
 
+def _files_may_go_to_gemini():
+    """The office allows Gemini to see documents (paid tier, or the explicit free-tier opt-in)."""
+    from gemini_usage import require_paid_tier
+    try:
+        require_paid_tier()
+        return True
+    except ValueError:
+        return False
+
+
 def prepare(result,lang):
     if 'narrative_packet' not in result or result['narrative_packet']['language']!=lang:
         result['narrative_packet']=build_packet(result['source_files'],result['extraction'],
-            result.get('review_country','unknown'),lang,original_uploads=result.get('narrative_original_roles'),rates=result.get('exchange_snapshot'),converted_sources=result.get('converted_sources'))
+            result.get('review_country','unknown'),lang,original_uploads=result.get('narrative_original_roles'),rates=result.get('exchange_snapshot'),converted_sources=result.get('converted_sources'),
+            visual_scans=_files_may_go_to_gemini())
         result.pop('narrative_review',None)
     return result['narrative_packet']
 
