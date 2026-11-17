@@ -33,8 +33,9 @@ class Case:
     warnings: list[str] = field(default_factory=list)
 
 
-def eval_root() -> Path:
-    root = Path(os.environ.get('MG_EVAL_ROOT') or Path.home() / 'Documents' / 'MG-eval-cases')
+def eval_root(root: Path | None = None) -> Path:
+    """The private case folder; refuses any folder inside the project so client files can't be committed."""
+    root = Path(root or os.environ.get('MG_EVAL_ROOT') or Path.home() / 'Documents' / 'MG-eval-cases')
     resolved = root.resolve()
     if resolved == PROJECT or PROJECT in resolved.parents:
         raise ValueError(f'MG_EVAL_ROOT must be outside the project folder: {root}')
