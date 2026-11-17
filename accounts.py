@@ -312,6 +312,19 @@ def reserve_gemini_usage(client,session,attempt_id,event):
     return actor
 
 
+def take_gemini_request(model,purpose,rpm,rpd):
+    """One slot from the shared per-minute/per-day Gemini counter (metadata only)."""
+    reply=admin_client().rpc('take_gemini_request',dict(p_model=model,p_purpose=purpose,p_rpm=rpm,p_rpd=rpd)).execute().data
+    if not isinstance(reply,dict):raise AccountError('quota_unavailable')
+    return reply
+
+
+def gemini_requests_left(model,rpd):
+    reply=admin_client().rpc('gemini_requests_left',dict(p_model=model,p_rpd=rpd)).execute().data
+    if not isinstance(reply,dict):raise AccountError('quota_unavailable')
+    return reply
+
+
 def finish_gemini_usage(event_id,user_id,values):
     # The request was authorized at reservation. Record its bill even if access was revoked
     # during generation; private findings are independently reauthorized before display.

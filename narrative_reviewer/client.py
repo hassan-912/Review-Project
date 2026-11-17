@@ -1,6 +1,7 @@
 """Bounded Gemini generation with one quota-only model fallback and no file store."""
 import json
 import httpx
+import gemini_gate
 from settings import setting
 from gemini_usage import configured_models, provider_usage
 from .contracts import Packet
@@ -31,10 +32,10 @@ def review_gemini(packet,usage_sink,transport=None,before_model=None):
             for index,model in enumerate(models):
                 if before_model:before_model(model,index)
                 attempted.append(model)
-                response=client.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',
-                                     headers={'x-goog-api-key':key},json=body)
+                # Transient server errors with nothing generated are retried through the shared
+                # request gate; a quota 429 goes to the one-time model fallback below instead.
+                response,payload=gemini_gate.send(client,model,'review',body,key,retry_on=(500,503))
                 if len(response.content)>500000:raise ValueError('Gemini response exceeds the safe size')
-                payload=response.json()
                 # A rejection before generation can switch models once. Never
                 # rerun a response with generated content or reported usage.
                 if (response.status_code==429 and index+1<len(models) and
@@ -45,7 +46,7 @@ def review_gemini(packet,usage_sink,transport=None,before_model=None):
                 usage_sink(usage)
                 if response.status_code!=200:raise ValueError('Gemini request unavailable')
                 break
-    except (httpx.HTTPError,json.JSONDecodeError):
+    except (httpx.HTTPError,json.JSONDecodeError,gemini_gate.GateTimeout):
         # Do not propagate HTTP requests containing credentials into error telemetry.
         raise ValueError('Gemini request unavailable') from None
     candidates=payload.get('candidates') or []

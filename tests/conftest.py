@@ -12,6 +12,9 @@ def disable_live_error_reporting(monkeypatch):
     monkeypatch.setattr(monitoring,'setting',lambda name,default='': '' if name=='SENTRY_DSN' else default)
     import offline_ocr
     monkeypatch.setattr(offline_ocr,'start_ocr_warmup',lambda:None)
+    # Tests never touch the shared Gemini request counter; individual tests may override this.
+    import accounts
+    monkeypatch.setattr(accounts,'take_gemini_request',lambda *args:{'allowed':True,'wait_seconds':0,'left_today':20})
 
 
 @pytest.fixture

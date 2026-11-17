@@ -34,12 +34,16 @@ def test_quota_switches_once_and_returns_actual_model(monkeypatch,packet):
     assert starts==[('gemini-3.8-flash',0),('gemini-3.6-flash',1)]
 
 
-@pytest.mark.parametrize('status',[400,401,402,403,404,500,503])
-def test_other_failures_never_trigger_model_switch(status,packet):
+@pytest.mark.parametrize('status,expected_calls',[(400,1),(401,1),(402,1),(403,1),(404,1),(500,3),(503,3)])
+def test_other_failures_never_trigger_model_switch(status,expected_calls,packet,monkeypatch):
+    # Server errors with nothing generated are retried on the SAME model (Stage 1); never a model switch.
+    import gemini_gate
+    monkeypatch.setattr(gemini_gate.time,'sleep',lambda seconds:None)
     calls=[]
     def handler(request):calls.append(request);return httpx.Response(status,json={'error':{}})
     with pytest.raises(ValueError):api.review_gemini(packet,Mock(),httpx.MockTransport(handler))
-    assert len(calls)==1
+    assert len(calls)==expected_calls
+    assert {request.url.path.split('/')[-1] for request in calls}=={'gemini-3.8-flash:generateContent'}
 
 
 def test_both_models_exhausted_stops_after_two_calls(packet):
