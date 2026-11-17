@@ -1,0 +1,120 @@
+from gemini_extraction.bridge import apply
+from gemini_extraction.validate import CheckedDocument, CheckedField
+from extractor import VisaDocumentExtraction
+from local_extraction import guard_local_issues
+from validator import run_validation
+
+
+def doc(doc_type, values, *, file_id='F1', filename='file.pdf', category='passport', pages=(1,), low=(), key=None, **extras):
+    from extraction_eval import normalize
+    from truth_schema import FIELDS
+    fields = {name: CheckedField(key or f'{file_id}:{doc_type}', name, value, normalize(FIELDS[doc_type][name], value),
+                                 'low' if name in low else 'high', ['test reason'] if name in low else [], pages[0],
+                                 f'label {value}', None) for name, value in values.items()}
+    return CheckedDocument(key or f'{file_id}:{doc_type}', file_id, filename, category, doc_type, list(pages), 'en', fields,
+                           {'mrz_lines': [], 'segments': [], 'transactions': [], 'stays': [], **extras})
+
+
+PASSPORT = {'surname': 'HASSAN', 'given_names': 'ALI', 'passport_number': 'A22222222', 'date_of_birth': '21/03/1990',
+            'issue_date': '01/02/2024', 'expiry_date': '31/01/2031'}
+
+
+def local_data():
+    return VisaDocumentExtraction(extraction_mode='local')
+
+
+def test_newest_passport_is_the_reference():
+    old = doc('passport', {**PASSPORT, 'passport_number': 'A11111111', 'issue_date': '01/02/2017', 'expiry_date': '31/01/2024'},
+              file_id='F1', filename='old.jpg')
+    new = doc('passport', PASSPORT, file_id='F2', filename='new.jpg')
+    data = apply(local_data(), [old, new])
+    assert data.passport.passport_number == 'A22222222' and data.passport.full_name == 'ALI HASSAN'
+    assert data.passport.passport_issue == '2024-02-01'
+    assert {row.source_file for row in data.identity_evidence} == {'old.jpg', 'new.jpg'}
+    assert not any('Multiple passport' in note for note in data.review_limitations)
+
+
+def test_low_confidence_field_is_needs_verification_and_not_in_summary():
+    data = apply(local_data(), [doc('passport', PASSPORT, low=('passport_number',))])
+    assert data.passport.passport_number is None
+    [record] = data.local_results
+    assert record['template_id'] == 'gemini.v1' and record['status'] == 'needs_verification'
+    assert record['fields']['passport_number']['status'] == 'needs_verification'
+    assert record['target_states']['passport_number'] == 'needs_verification'
+    assert record['target_states']['date_of_birth'] == 'extracted'
+
+
+TRIP = [doc('passport', PASSPORT, filename='p.pdf'),
+        doc('application_form', {'surname': 'HASSAN', 'given_names': 'ALI', 'passport_number': 'A22222222',
+                                 'intended_arrival': '10/01/2027', 'intended_departure': '20/01/2027'},
+            file_id='F2', filename='form.pdf', category='visa_form'),
+        doc('flight_booking', {'passenger_name': 'ALI HASSAN', 'outbound_date': '10/01/2027', 'return_date': '20/01/2027',
+                               'outbound_to': 'Madrid'}, file_id='F3', filename='flight.pdf', category='flight'),
+        doc('hotel_booking', {'guest_name': 'ALI HASSAN', 'hotel_name': 'Hotel Uno', 'city': 'Madrid',
+                              'check_in': '10/01/2027', 'check_out': '20/01/2027'}, file_id='F4', filename='hotel.pdf', category='hotel')]
+
+
+def test_insurance_is_now_filled_and_coverage_check_can_run():
+    insurance = doc('insurance', {'insured_name': 'ALI HASSAN', 'passport_number': 'A22222222', 'valid_from': '10/01/2027',
+                                  'valid_until': '15/01/2027', 'coverage_amount': '30,000', 'currency': 'EUR'},
+                    file_id='F5', filename='ins.pdf', category='insurance')
+    data = apply(local_data(), TRIP + [insurance])
+    assert data.insurance.coverage_amount_eur == 30000 and data.insurance.valid_until == '2027-01-15'
+    assert data.main_schengen_destination == 'Spain' and data.total_nights_per_country == {'Spain': 10}
+    issues = run_validation(data)
+    assert any(issue.document_name == 'Travel Insurance' and 'valid_until' in issue.field_name for issue in issues)
+
+
+def test_non_euro_coverage_is_not_treated_as_euros():
+    insurance = doc('insurance', {'coverage_amount': '1,500,000', 'currency': 'EGP'}, file_id='F5', filename='ins.pdf', category='insurance')
+    data = apply(local_data(), [insurance])
+    assert data.insurance.coverage_amount_eur is None
+    assert any('EGP' in note for note in data.review_limitations)
+
+
+def test_guard_keeps_low_confidence_mismatch_unscored():
+    hotel = doc('hotel_booking', {'guest_name': 'ALI HASAN', 'check_in': '10/01/2027', 'check_out': '20/01/2027', 'city': 'Madrid'},
+                file_id='F4', filename='hotel.pdf', category='hotel', low=('guest_name',))
+    data = apply(local_data(), TRIP[:3] + [hotel])
+    uploaded = {'passport': [('p.pdf', b'')], 'visa_form': [('form.pdf', b'')], 'flight': [('flight.pdf', b'')], 'hotel': [('hotel.pdf', b'')]}
+    issues = guard_local_issues(run_validation(data), data, uploaded)
+    assert not any(issue.affects_score and 'Hotel' in issue.document_name and 'name' in issue.field_name for issue in issues)
+
+
+def test_combined_pdf_documents_stay_separate():
+    passport = doc('passport', PASSPORT, filename='combined.pdf', pages=(1, 2), key='F1:1')
+    insurance = doc('insurance', {'insured_name': 'ALI HASSAN', 'valid_from': '10/01/2027'}, filename='combined.pdf',
+                    category='passport', pages=(3,), key='F1:2')
+    data = apply(local_data(), [passport, insurance])
+    assert [(record['category'], record['pages']) for record in data.local_results] == [('passport', [1, 2]), ('insurance', [3])]
+    [audit] = [audit for audit in data.document_audits if audit.source_file == 'combined.pdf']
+    assert audit.pages_read == [1, 2, 3] and set(audit.document_types) == {'passport', 'insurance'}
+
+
+def test_file_without_gemini_reading_keeps_local_result():
+    data = local_data()
+    data.local_results = [{'category': 'hotel', 'source_file': 'other.pdf', 'template_id': 'hotels_com.v1', 'status': 'extracted',
+                           'fields': {'check_in_date': {'value': '2027-01-10', 'status': 'extracted'},
+                                      'check_out_date': {'value': '2027-01-12', 'status': 'extracted'}}}]
+    data = apply(data, [doc('passport', PASSPORT)])
+    assert [record['template_id'] for record in data.local_results] == ['hotels_com.v1', 'gemini.v1']
+    assert [hotel.check_in_date for hotel in data.hotel] == ['2027-01-10']
+
+
+def test_evidence_locations_use_summary_field_names():
+    data = apply(local_data(), TRIP)
+    names = {(row.document, row.field_name) for row in data.evidence_locations}
+    assert ('hotel', 'check_in_date') in names and ('flight', 'departure_date') in names and ('visa_form', 'intended_arrival') in names
+
+
+def test_bank_closing_balance_and_hotel_cost():
+    bank = doc('bank_statement', {'holder_name': 'ALI HASSAN', 'closing_balance': '250,000.00', 'currency': 'EGP', 'period_end': '31/10/2026'},
+               file_id='F6', filename='bank.pdf', category='bank_statement', pages=(1, 2, 3))
+    bank.fields['closing_balance'].page = 3
+    hotel = doc('hotel_booking', {'guest_name': 'ALI HASSAN', 'total_price': '1,200.00', 'currency': 'EUR',
+                                  'check_in': '10/01/2027', 'check_out': '20/01/2027'}, file_id='F4', filename='hotel.pdf', category='hotel')
+    data = apply(local_data(), [bank, hotel])
+    [statement] = data.bank_statements
+    assert (statement.balance, statement.currency, statement.page, statement.balance_type) == (250000.0, 'EGP', 3, 'closing')
+    [cost] = data.trip_costs
+    assert (cost.category, cost.amount, cost.currency) == ('hotel', 1200.0, 'EUR')
