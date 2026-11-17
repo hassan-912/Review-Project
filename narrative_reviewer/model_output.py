@@ -80,18 +80,6 @@ class DraftReview(StrictModel):
 
 def gemini_schema():
     """Send Gemini's supported JSON Schema subset; retain strict local validation."""
-    supported={'$id','$defs','$ref','$anchor','type','format','enum',
-               'items','prefixItems','minItems','maxItems','minimum','maximum','anyOf',
-               'oneOf','properties','additionalProperties','required'}
-    def clean(schema):
-        result={}
-        for key,value in schema.items():
-            if key not in supported:continue
-            if key in ('properties','$defs'):
-                result[key]={name:clean(child) for name,child in value.items()}
-            elif isinstance(value,dict):result[key]=clean(value)
-            elif key in ('anyOf','oneOf','prefixItems'):result[key]=[clean(child) for child in value]
-            else:result[key]=value
-        return result
-    return clean(DraftReview.model_json_schema())
+    from gemini_extraction.schema import to_gemini_schema
+    return to_gemini_schema(DraftReview)
 
