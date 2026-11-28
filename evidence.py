@@ -238,6 +238,12 @@ _DATE_LABELS={
     'return_date':('return','inbound'),
     'intended_arrival':('intended arrival','date of arrival'),
     'intended_departure':('intended departure','date of departure'),
+    'valid_from':('valid from','coverage from','effective from','period from','start date'),
+    'valid_until':('valid until','valid to','coverage to','effective until','expiry','period to','end date'),
+    'leave_start':('leave start','leave from','absence from','approved from'),
+    'leave_end':('leave end','leave to','absence to','approved to','approved until'),
+    'period_start':('period from','statement from','from date','period start'),
+    'period_end':('period to','statement to','to date','period end'),
 }
 
 
@@ -245,7 +251,7 @@ def _date_context_matches(page,rect,field):
     """Unlocated dates need a field label; policy dates never prove stay dates."""
     for block in page.get_text('blocks'):
         if block[6]==0 and (pymupdf.Rect(block[:4]) & rect).get_area()>0:
-            if re.search(r'cancel|penalt|refund|policy|policies',block[4],re.I):return False
+            if re.search(r'cancel|penalt|refund|policy|policies|generated|printed on|downloaded|renewed|renewal',block[4],re.I):return False
     labels=_DATE_LABELS.get(field)
     if labels is None:
         labels=tuple(label for choices in _DATE_LABELS.values() for label in choices)

@@ -25,12 +25,24 @@ Rules for every value:
   legible=false and value null, or your best reading with legible=false. Never guess silently.
 - Passports: also return both machine-readable lines in mrz_lines, character for character, with < fillers.
 - Flight bookings: also return every flight segment in segments, in travel order.
+  outbound_from/outbound_to and return_from/return_to are the origin and final destination
+  cities, NOT transit or layover stops. booking_reference is the main PNR/confirmation code,
+  not a codeshare or marketing flight number.
 - Bank statements: also return every transaction row in transactions, in printed order, with debit, credit
   and balance exactly as printed (leave a column null when it is empty for that row).
+  period_start and period_end are the statement's declared coverage period, NOT the print date,
+  generation date or download date that may appear elsewhere on the page.
 - Hotel files: also return one entry in stays per booking (a file may hold several hotels).
   For hotel_booking: check_in and check_out are the guest's actual stay dates (arrival and
   departure). Do NOT use cancellation deadlines, free-cancellation-until dates, booking policy
   dates, or flight dates that may appear inside a hotel document as check_in or check_out.
+- Insurance: valid_from and valid_until are the coverage period start and end dates. Do NOT
+  use the policy issue date, purchase date, or any renewal/extension date as valid_from or
+  valid_until.
+- HR letters: leave_start and leave_end are the approved absence dates. Do NOT use the
+  letter's issue/print date or the hire_date as leave_start.
+- Motivation/cover letters: arrival and departure are the stated trip dates. Do NOT use the
+  letter's writing date or signature date as arrival or departure.
 - National ID numbers and passport numbers are different fields; never copy one into the other.
 
 If a page cannot be read at all, list it in unreadable with a short reason. Do not summarise or comment."""
