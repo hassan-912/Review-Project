@@ -28,6 +28,9 @@ Rules for every value:
 - Bank statements: also return every transaction row in transactions, in printed order, with debit, credit
   and balance exactly as printed (leave a column null when it is empty for that row).
 - Hotel files: also return one entry in stays per booking (a file may hold several hotels).
+  For hotel_booking: check_in and check_out are the guest's actual stay dates (arrival and
+  departure). Do NOT use cancellation deadlines, free-cancellation-until dates, booking policy
+  dates, or flight dates that may appear inside a hotel document as check_in or check_out.
 - National ID numbers and passport numbers are different fields; never copy one into the other.
 
 If a page cannot be read at all, list it in unreadable with a short reason. Do not summarise or comment."""
