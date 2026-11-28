@@ -11,6 +11,17 @@ Each file is introduced as "File F<n> (upload slot: <slot>, <pages>)". The slot 
 document by what it actually is. One file may contain several documents (for example passport pages followed
 by an insurance policy): return one entry in documents per document, with its own pages.
 
+CLASSIFICATION RULES — read the actual content, not the upload slot:
+- A motivation/cover letter is a personal letter addressed to the consulate explaining the trip purpose,
+  funding and home ties. It is NOT a bank statement even if the user placed it in the bank slot.
+  Look for: "Dear Sir/Madam", "Embassy", "Consulate", trip purpose, personal narrative, signature.
+- A bank statement has account numbers, transaction rows, balances and period dates.
+- A travel plan/itinerary lists dated day-by-day activities, cities and logistics.
+- When a single file contains documents for MULTIPLE travellers (a family/group application),
+  return separate document entries per person where possible (e.g. separate passport entries).
+  For shared documents (one hotel booking, one travel plan), return one entry but note all
+  traveller names in the relevant name fields.
+
 Read every page. For each document return the fields listed for its doc_type below, using exactly these names:
 {_FIELD_GUIDE}
 

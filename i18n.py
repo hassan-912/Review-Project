@@ -7,6 +7,15 @@ STRINGS = {}
 def _add(key, en, ar):
     STRINGS[key] = {"en": en, "ar": ar}
 
+_add('upload_guide_title','Before you upload','قبل رفع المستندات')
+_add('upload_submit_hint','Choose the files in their matching sections, then select Run review to submit them together.','اختر الملفات في الأقسام المناسبة، ثم اضغط «بدء المراجعة» لإرسالها معاً.')
+_add('client_name_help','Required. This name identifies the review and its downloaded report.','مطلوب. يُستخدم هذا الاسم لتعريف المراجعة والتقرير الذي تنزله.')
+_add('report_heading','Document review results','نتائج مراجعة المستندات')
+_add('report_filter_label','Document to inspect','المستند المطلوب مراجعته')
+_add('report_all_documents','All documents','كل المستندات')
+_add('report_visible_findings','Showing {shown} of {total} findings.','عرض {shown} من أصل {total} ملاحظات.')
+_add('report_download_hint','The PDF includes all corrections, regardless of the document filter.','يشمل ملف PDF كل التعديلات، بغض النظر عن المستند المحدد في التصفية.')
+
 _add("reasoning_title","Motivation letter and travel plan reasoning","مراجعة منطق خطاب الدافع وخطة الرحلة")
 _add("reasoning_scope","AI reasoning is advisory and does not change the factual score. Every finding needs source evidence.","مراجعة الذكاء الاصطناعي استرشادية ولا تغير درجة التحقق من الوقائع. يجب أن يستند كل تعليق إلى دليل من المستندات.")
 _add("reasoning_prepare","Prepare narrative review","تجهيز مراجعة النصوص")
@@ -16,6 +25,9 @@ _add("reasoning_not_started","Prepare the review to include the letter, travel p
 _add("reasoning_prepare_again","Prepare the packet again to use the selected language.","أعد تجهيز الملف لاستخدام اللغة المحددة.")
 _add("reasoning_run","Run / retry AI reasoning","تشغيل مراجعة الذكاء الاصطناعي أو إعادة المحاولة")
 _add("reasoning_running","Reviewing document logic and checking proposed findings…","جارٍ مراجعة منطق المستندات والتحقق من التعليقات المقترحة…")
+_add("reasoning_gate_wait","Waiting {seconds} s for the AI review rate limit…","في انتظار {seconds} ثانية بسبب حد الطلبات…")
+_add("reasoning_sending","Sending documents to the AI reviewer…","جارٍ إرسال المستندات إلى مراجع الذكاء الاصطناعي…")
+_add("reasoning_processing","AI reviewer is reading and analysing…","مراجع الذكاء الاصطناعي يقرأ ويحلل…")
 _add("reasoning_unavailable","The reviewer could not finish. Your documents remain in this session. Restore the model service, then run / retry the reasoning review.","تعذر إكمال المراجعة. تظل المستندات في هذه الجلسة. أعد تشغيل خدمة النموذج ثم حاول مجدداً.")
 _add("reasoning_partial","Narrative review is incomplete. Inspect the limitations before relying on its findings.","مراجعة النصوص غير مكتملة. راجع القيود قبل الاعتماد على النتائج.")
 _add("reasoning_no_findings","No source-grounded concerns were retained. This is not a guarantee that the application or itinerary is correct.","لم تُعتمد ملاحظات مستندة إلى أدلة. هذا لا يضمن صحة الطلب أو برنامج الرحلة.")
@@ -100,10 +112,10 @@ _add('budget_missing_hotel_price','Hotel total(s)','إجماليات الفنا�
 _add('budget_missing_currency_conversion','Currency conversion','تحويل العملات')
 _add('budget_missing_travel_dates','Travel dates','تواريخ الرحلة')
 _add('budget_rate_date','Indicative exchange-rate date: {date}. Bank charges and future rate changes are excluded.','تاريخ سعر الصرف الاسترشادي: {date}. لا يشمل رسوم البنك أو تغيرات الأسعار المستقبلية.')
-_add('booking_held','Booking is on hold','الحجز معلّق (قيد الانتظار)')
+_add('booking_held','Booking is on hold (accepted by embassy)','الحجز معلّق – مقبول من السفارة')
 _add('booking_confirmed','Booking is confirmed','الحجز مؤكد')
 _add('booking_cancelled','Booking is cancelled','الحجز ملغى')
-_add('booking_unknown','Booking status needs confirmation','حالة الحجز تحتاج إلى تأكيد')
+_add('booking_unknown','Booking status not detected','لم يتم الكشف عن حالة الحجز')
 _add('category_order','Upload category order','ترتيب فئات المستندات')
 _add('category_order_hint','Super admin only. Move categories, then save the shared order for the whole team. Existing uploads stay in their original categories.','للمشرف العام فقط. حرّك الفئات ثم احفظ الترتيب المشترك لكل الفريق. تظل الملفات المرفوعة مرتبطة بفئاتها الأصلية.')
 _add('category_to_move','Category to move','الفئة المراد تحريكها')
