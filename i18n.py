@@ -74,7 +74,6 @@ _add('download_corrections','Download corrections (PDF)','تنزيل التعد�
 _add('error_region_unavailable','The exact field could not be located for a screenshot.','تعذر تحديد موضع الحقل بدقة لعرض صورة منه.')
 _add('gap_required_coverage','Accommodation needed for these dates','الإقامة المطلوبة لهذه الفترة')
 _add('permissions_and_limits','Permissions and review limits','الصلاحيات وحدود المراجعات')
-_add('review_limits_summary','Saved limits: {hour}/hour · {day}/24 hours','الحدود المحفوظة: {hour} في الساعة · {day} خلال 24 ساعة')
 _add('admin_reviews_unlimited','Unlimited reviews for admins — no hourly or daily cap.','مراجعات غير محدودة للمسؤولين — بدون حد بالساعة أو باليوم.')
 _add('restoring_session','Restoring your sign-in…','جارٍ استعادة تسجيل الدخول…')
 _add('review_limits_hint','Both limits apply independently. Raising the hourly limit does not raise the 24-hour allowance. Usage falls as each review leaves its rolling time window.','يُطبق الحدّان بصورة مستقلة. رفع الحد في الساعة لا يرفع حد المراجعات خلال 24 ساعة. ينخفض الاستخدام تدريجياً بخروج كل مراجعة من فترتها الزمنية.')
@@ -608,9 +607,9 @@ for item in [
  ('reasoning_unavailable','Gemini could not finish this review. Your local results remain available.','تعذر إكمال مراجعة Gemini. تظل نتائج المراجعة المحلية متاحة.'),
  ('gemini_config_missing','Gemini is not configured. The administrator must add GEMINI_API_KEY to server secrets.','لم يتم إعداد Gemini. يجب على المسؤول إضافة GEMINI_API_KEY إلى أسرار الخادم.'),
  ('reasoning_extracted','Extracted reference field; verify against the original document.','بيان مرجعي مستخرج؛ راجعه في المستند الأصلي.'),
- ('reasoning_retry_quota','A new AI review or retry uses one of your five daily reviews. The initial AI review is included in the submitted review.','تستهلك المراجعة الجديدة أو إعادة المحاولة واحدة من خمس مراجعات يومية. المراجعة الأولى بالذكاء الاصطناعي مشمولة في المراجعة المرسلة.'),
- ('daily_limit','Reviews per Cairo day (maximum 5)','المراجعات يومياً بتوقيت القاهرة (بحد أقصى 5)'),
- ('review_limits_hint','Maximum five reviews per user per Cairo calendar day. Resets at midnight. An hourly limit may be lower.','خمس مراجعات كحد أقصى لكل مستخدم في اليوم بتوقيت القاهرة. يتجدد الحد عند منتصف الليل. قد يكون الحد بالساعة أقل.'),
+ ('reasoning_retry_quota','A new AI review or retry uses one of your {limit} daily reviews. The initial AI review is included in the submitted review.','تستهلك المراجعة الجديدة أو إعادة المحاولة واحدة من مراجعاتك اليومية ({limit}). المراجعة الأولى بالذكاء الاصطناعي مشمولة في المراجعة المرسلة.'),
+ ('daily_limit','Reviews per day (up to {limit})','المراجعات يوميًا (حتى {limit})'),
+ ('review_limits_hint','Maximum seven reviews per user per Cairo calendar day. Resets at midnight. An hourly limit may be lower.','سبع مراجعات كحد أقصى لكل مستخدم في اليوم بتوقيت القاهرة. يتجدد الحد عند منتصف الليل. قد يكون الحد بالساعة أقل.'),
  ('admin_costs','Gemini usage and cost','استخدام Gemini والتكلفة'),
  ('cost_period','Period (Cairo time)','الفترة (بتوقيت القاهرة)'),
  ('cost_today','Today','اليوم'),('cost_month','This month','هذا الشهر'),('cost_30_days','Last 30 days','آخر 30 يوماً'),
@@ -845,4 +844,29 @@ for _key,_en,_ar in (
     ('pdf_check_insurance','Insurance dates','تواريخ التأمين'),('pdf_check_leave','Approved leave','الإجازة المعتمدة'),
     ('pdf_check_trip_dates','Trip dates','تواريخ السفر'),('pdf_check_hotel','Hotel','الفندق'),
     ('pdf_check_destination','Destination','الوجهة'),('pdf_check_employment','Work details','بيانات العمل'),
+):_add(_key,_en,_ar)
+
+# Administrator workspace.
+for _key,_en,_ar in (
+    ('admin_overview','Overview','نظرة عامة'),('admin_team','Team','الفريق'),('admin_settings','Settings','الإعدادات'),
+    ('admin_costs','AI usage','استخدام الذكاء الاصطناعي'),
+    ('maintenance_short','Website paused','الموقع متوقف'),('reviews_open_short','Reviews open','المراجعات متاحة'),
+    ('reviews_closed_short','Reviews paused','المراجعات متوقفة'),
+    ('metric_today','Reviews today','مراجعات اليوم'),('metric_week','Last 7 days','آخر 7 أيام'),
+    ('metric_previous','{count} in the 7 days before','{count} في الأيام السبعة السابقة'),
+    ('metric_unfinished','Not finished, last 7 days','لم تكتمل، آخر 7 أيام'),('metric_average','Average score, last 7 days','متوسط الدرجة، آخر 7 أيام'),
+    ('chart_title','Reviews per day, last {days} days','المراجعات يوميًا، آخر {days} يومًا'),('chart_day','Day','اليوم'),
+    ('usage_title','Used today','المستخدم اليوم'),('recent_reviews','Latest reviews','أحدث المراجعات'),
+    ('team_empty','No reviewer accounts yet.','لا توجد حسابات مراجعين بعد.'),('team_count','Accounts ({count})','الحسابات ({count})'),
+    ('account_active','Active','نشط'),('account_off','Switched off','موقوف'),('unlimited','unlimited','بلا حد'),
+    ('today','Today','اليوم'),('last_review','Last review','آخر مراجعة'),('manage','Manage','إدارة'),
+    ('manage_own_hint','Use My account to change your own password.','استخدم «حسابي» لتغيير كلمة مرورك.'),
+    ('account_ready','Account created. The person can sign in now.','تم إنشاء الحساب. يمكن للشخص تسجيل الدخول الآن.'),
+    ('switch_off','Switch off account','إيقاف الحساب'),('switch_on','Switch on account','تفعيل الحساب'),
+    ('switch_off_hint','Switching off stops this person using the site. Past reviews are kept.','عند الإيقاف لن يتمكن الشخص من استخدام الموقع. تبقى المراجعات السابقة محفوظة.'),
+    ('switch_on_hint','Switching on lets this person use the site again.','عند التفعيل سيتمكن الشخص من استخدام الموقع مجددًا.'),
+    ('stopped','Stopped early','توقفت قبل الاكتمال'),
+    ('period_all','All dates','كل التواريخ'),('period_today','Today','اليوم'),('period_week','Last 7 days','آخر 7 أيام'),('period_month','Last 30 days','آخر 30 يومًا'),
+    ('reviewer','Reviewer','المراجع'),('score_column','Score (%)','الدرجة (%)'),('reviews_search','Client, country or reviewer','العميل أو الدولة أو المراجع'),('reviews_count','{shown} of {total} reviews','{shown} من {total} مراجعة'),
+    ('new_reviews','New reviews','المراجعات الجديدة'),('pause_reviews','Pause new reviews','إيقاف المراجعات الجديدة'),('resume_reviews','Allow new reviews','السماح بالمراجعات الجديدة'),
 ):_add(_key,_en,_ar)

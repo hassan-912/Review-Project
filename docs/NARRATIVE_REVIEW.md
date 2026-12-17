@@ -110,7 +110,7 @@ not trigger another request. Two exhausted models stop without a retry loop.
 
 ## Allowance
 
-Regular users have at most five review attempts per Cairo
+Regular users have at most seven review attempts per Cairo
 calendar day, resetting at Cairo midnight (including daylight-saving changes).
 A smaller saved daily or hourly allowance still applies. Failed attempts count.
 The database serializes reservations per user, so multiple tabs/workers cannot

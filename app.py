@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from html import escape
-import csv
-from io import StringIO
 import logging
 import os
 import time
@@ -18,6 +16,8 @@ from i18n import t, field_label, document_label, issue_text, isolated_value, STR
 st.set_page_config(page_title=t("brand", "en"), page_icon=":material/fact_check:", layout="wide")
 
 import accounts
+import admin_dashboard
+from admin_dashboard import country_name
 import session_resume
 from accounts import AccountError
 from settings import setting
@@ -729,49 +729,6 @@ def render_report(result):
     render_report_view(result,st.session_state.lang,authorize,reason)
 
 
-def normalized_logs(logs):
-    rows=[]
-    for row in logs:
-        client,_,country=(row.get("client_name") or "").partition(":::")
-        timestamp=row.get("timestamp") or row.get("requested_at") or ""
-        try:
-            timestamp=datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d %H:%M")
-        except ValueError:
-            pass
-        entry={"client_name":client,"country":country or t("unknown"),"agent":row.get("submitted_username") or row.get("submitted_by") or "",
-               "agent_email":row.get("submitted_by") or "", "latest_score":float(row["score"]) if row.get("score") is not None else "—","date":timestamp}
-        if "status" in row:
-            entry["status"]=t(row.get("status") or "legacy")
-        rows.append(entry)
-    return rows
-
-
-@st.fragment
-def render_logs(rows,team=False,key_prefix="log"):
-    search=st.text_input(t("search"),key=key_prefix+"_search").strip().casefold()
-    filtered=[r for r in rows if search in ' '.join(str(v) for v in r.values()).casefold()]
-    if not filtered:
-        st.info(t("no_results")); return
-    pages=max(1,(len(filtered)+24)//25)
-    page=st.number_input(t("page"),min_value=1,max_value=pages,value=1,step=1,key=key_prefix+"_page")
-    shown=filtered[(int(page)-1)*25:int(page)*25]
-    displayed=[]
-    for row in shown:
-        items=list(row.items())
-        if st.session_state.lang=="ar": items.reverse()
-        displayed.append({t(key):value for key,value in items})
-    st.dataframe(displayed,hide_index=True,width="stretch")
-    if team:
-        buffer=StringIO(); writer=csv.writer(buffer)
-        fields=list(filtered[0])
-        writer.writerow([t(key) for key in fields])
-        for row in filtered:
-            values=[row[key] for key in fields]
-            # Spreadsheet formula injection can originate from client names or agent emails.
-            writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v for v in values])
-        st.download_button(t("export_csv"),buffer.getvalue().encode("utf-8-sig"),file_name="MG-reviews.csv",mime="text/csv",key=key_prefix+"_csv",on_click='ignore')
-
-
 HISTORY_CACHE_SECONDS=60
 
 
@@ -803,11 +760,6 @@ def _history_logs(force=False):
     logs=accounts.review_logs(get_auth_client(),st.session_state.supabase_session)
     st.session_state.history_logs=(time.monotonic(),logs)
     return logs
-
-
-def country_name(code):
-    key="country_"+code.casefold() if code else ""
-    return t(key) if key in STRINGS else (code if code.isupper() else code.title()) if code else t("unknown")
 
 
 @st.fragment
@@ -856,173 +808,7 @@ def render_my_history():
 
 
 def render_admin_dashboard():
-    st.title(t("admin"))
-    client=get_auth_client(); session=st.session_state.supabase_session
-    sections=['admin_reviews','admin_access','admin_uploads','admin_team_log','admin_costs','admin_maintenance']
-    if st.session_state.get('admin_section') not in sections:
-        st.session_state.admin_section=sections[0]
-    section=st.selectbox(t('admin_section'),sections,format_func=lambda key,lang=st.session_state.lang:t(key,lang),key='admin_section')
-    try:
-        profiles=accounts.team_profiles(client,session) if section=='admin_access' else []
-        rows=normalized_logs(accounts.review_logs(client,session,team=True)) if section=='admin_team_log' else []
-        attempts=normalized_logs(accounts.team_attempts(client,session)) if section in ('admin_reviews','admin_team_log') else []
-    except Exception:
-        st.error(t("history_failed")); return
-    st.divider()
-    is_super=st.session_state.actor.role=='super_admin'
-    if section=='admin_reviews':
-        st.subheader(t('admin_reviews'))
-        render_review_controls(client,session,is_super)
-        render_logs(attempts,team=True,key_prefix='overview_attempts')
-    elif section=='admin_access':
-        render_access_management(client,session,profiles)
-    elif section=='admin_team_log':
-        st.subheader(t('admin_team_log'))
-        render_logs(rows,team=True)
-        with st.expander(t('attempts')):
-                render_logs(attempts,team=True,key_prefix='attempts')
-    elif section=='admin_costs':
-        from cost_dashboard import render_cost_dashboard
-        render_cost_dashboard(client,session,st.session_state.lang)
-    elif not is_super:
-        st.info(t('super_admin_section'))
-    elif section=='admin_uploads':
-        render_category_order_editor(client,session)
-    elif section=='admin_maintenance':
-        render_maintenance_controls(client,session)
-
-
-def render_create_account(client,session):
-    is_super=st.session_state.actor.role=="super_admin"
-    with st.expander(t("create_team_account"),icon=":material/person_add:",expanded=not st.session_state.get("team_account_created")):
-        with st.form("create_team_account_form",clear_on_submit=True):
-            username=st.text_input(t("username"),max_chars=32,help=t("username_hint"))
-            password=st.text_input(t("password"),type="password",autocomplete="new-password",help=t("password_short"))
-            roles=["user","admin","super_admin"] if is_super else ["user"]
-            role=st.selectbox(t("role"),roles,format_func=lambda key,lang=st.session_state.lang:t(key,lang),disabled=not is_super,key="new_account_role")
-            create=st.form_submit_button(t("create_team_account"),type="primary")
-        if create:
-            try:
-                made=accounts.create_team_account(client,session,username,password,role)
-                st.session_state.team_account_created=made
-                st.success(t("account_created",username=made))
-            except AccountError as exc:
-                st.error(t(str(exc)))
-
-
-def render_member_password(client,session,profile):
-    if profile["id"]==st.session_state.actor.user_id:return
-    if profile.get("role")!="user" and st.session_state.actor.role!="super_admin":return
-    with st.expander(t("reset_member_password")):
-        with st.form("reset_password_"+profile["id"],clear_on_submit=True):
-            password=st.text_input(t("new_password"),type="password",autocomplete="new-password",help=t("password_short"))
-            if st.form_submit_button(t("save_password")):
-                try:
-                    accounts.reset_team_password(client,session,profile["id"],password)
-                    st.success(t("reset_member_done"))
-                except AccountError as exc:
-                    st.error(t(str(exc)))
-
-
-def render_access_management(client,session,profiles):
-    render_create_account(client,session)
-    st.subheader(t("approval_queue"))
-    for original in sorted(profiles,key=lambda p:bool(p.get("is_approved"))):
-        profile={**original,"daily_limit":min(5,original.get("daily_limit",5))}
-        with st.container(border=True,key="card_profile_"+profile["id"]):
-            identity,action=st.columns([4,1])
-            with identity:
-                st.text(profile.get("username") or profile.get("email") or profile["id"])
-                st.text(profile.get("email") or "")
-                st.caption(t(profile.get("role","user")))
-                st.caption(t('admin_reviews_unlimited') if profile.get('role') in ('admin','super_admin') else
-                    t('review_limits_summary',hour=profile.get('hourly_limit',5),day=min(5,profile.get('daily_limit',5))))
-                st.html(pill("approved" if profile.get("is_approved") else "pending", "success" if profile.get("is_approved") else "waiting"))
-            with action:
-                approved=bool(profile.get("is_approved"))
-                if st.button(t("revoke" if approved else "approve"),key="approval_"+profile["id"],
-                             disabled=profile["id"]==st.session_state.actor.user_id or profile.get("role")!="user",width="stretch"):
-                    try:
-                        accounts.set_approval(client,session,profile["id"],not approved)
-                        st.session_state.notice="access_updated"
-                        st.rerun()
-                    except AccountError as exc:
-                        st.error(t(str(exc)))
-            render_member_password(client,session,profile)
-            if st.session_state.actor.role=="super_admin":
-                snapshot=tuple(profile.get(key,default) for key,default in
-                    (('role','user'),('is_approved',False),('hourly_limit',5),('daily_limit',5)))
-                saved=st.session_state.setdefault('profile_editor_saved',{})
-                if profile['id'] in saved and saved[profile['id']]!=snapshot:
-                    for prefix,value in zip(('role_','approved_','hour_','day_'),snapshot):
-                        st.session_state[prefix+profile['id']]=value
-                saved[profile['id']]=snapshot
-                with st.expander(t('permissions_and_limits')):
-                    unlimited=profile.get('role') in ('admin','super_admin')
-                    if unlimited:st.caption(t('admin_reviews_unlimited'))
-                    with st.form("permissions_"+profile["id"]):
-                        roles=["user","admin","super_admin"]
-                        role=st.selectbox(t("role"),roles,index=roles.index(profile.get("role","user")),
-                            format_func=lambda key,lang=st.session_state.lang:t(key,lang),key="role_"+profile["id"])
-                        approved=st.checkbox(t("approved"),value=bool(profile.get("is_approved")),key="approved_"+profile["id"])
-                        hour_column,day_column=st.columns(2)
-                        hour=hour_column.number_input(t("hourly_limit"),1,100,value=profile.get("hourly_limit",5),key="hour_"+profile["id"],disabled=unlimited)
-                        day=day_column.number_input(t("daily_limit"),1,5,value=min(5,profile.get("daily_limit",5)),key="day_"+profile["id"],disabled=unlimited)
-                        if st.form_submit_button(t("save_changes")):
-                            try:
-                                accounts.super_update(client,session,profile["id"],role,approved,hour,day)
-                                st.session_state.notice="permissions_updated"; st.rerun()
-                            except AccountError as exc:
-                                st.error(t(str(exc)))
-
-
-def render_review_controls(client,session,is_super):
-    try:
-        controls=_service_controls()
-        st.info(t('reviews_open' if controls['reviews_enabled'] else 'reviews_closed'))
-        if is_super:
-            with st.form('review_controls'):
-                enabled=st.checkbox(t('reviews_enabled'),value=controls['reviews_enabled'])
-                if st.form_submit_button(t('save_changes')):
-                    accounts.set_reviews_enabled(client,session,enabled)
-                    st.session_state.pop('service_snapshot',None)
-                    st.rerun()
-    except Exception:
-        st.error(t('service_unavailable'))
-
-
-def render_maintenance_controls(client,session):
-    st.subheader(t('admin_maintenance'))
-    try:
-        active=_service_controls()['maintenance_enabled']
-        st.warning(t('maintenance_message')) if active else st.success(t('website_live'))
-        if st.button(t('resume_website' if active else 'pause_website'),type='primary',icon=':material/build:',key='maintenance_switch'):
-            accounts.set_maintenance(client,session,not active)
-            st.session_state.pop('service_snapshot',None)
-            st.rerun()
-    except Exception:
-        st.error(t('access_update_failed'))
-
-
-def render_category_order_editor(client,session):
-    st.subheader(t('category_order'))
-    order=st.session_state.setdefault('category_order_draft',list(current_category_order()))
-    order=category_order(order)
-    selected=st.selectbox(t('category_to_move'),order,format_func=lambda c:t('doc_'+c),key='category_to_move')
-    index=order.index(selected)
-    up,down,save=st.columns(3)
-    for column,delta,label in ((up,-1,'move_up'),(down,1,'move_down')):
-        if column.button(t(label),disabled=not 0<=index+delta<len(order),width='stretch'):
-            order[index],order[index+delta]=order[index+delta],order[index]
-            st.session_state.category_order_draft=order
-            st.rerun()
-    if save.button(t('save_order'),type='primary',width='stretch'):
-        try:
-            accounts.save_upload_category_order(client,session,order)
-            st.session_state.category_order_cache=(time.monotonic(),order)
-            st.success(t('order_saved'))
-        except Exception:st.error(t('access_update_failed'))
-    st.caption(' → '.join(f'{i+1}. {t("doc_"+category)}' for i,category in enumerate(order)))
+    admin_dashboard.render(get_auth_client(),st.session_state.supabase_session,st.session_state.actor,_service_controls,current_category_order)
 
 
 def render_bank_budget(result):

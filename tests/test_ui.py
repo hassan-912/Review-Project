@@ -14,9 +14,9 @@ def test_category_reorder_and_save_keeps_stable_ids(monkeypatch):
     from uploads import CATEGORIES
     save=Mock();monkeypatch.setattr(accounts,'save_upload_category_order',save)
     app=AppTest.from_string('''
-import app
+import admin_dashboard,app
 app._init_session_state()
-app.render_category_order_editor(object(),object())
+admin_dashboard.render_category_order_editor(object(),object(),app.current_category_order)
 ''',default_timeout=30).run()
     app.selectbox(key='category_to_move').select('bank_statement').run()
     next(b for b in app.button if b.label==t('move_up','en')).click().run()
@@ -211,8 +211,9 @@ def test_admin_attempts_show_username_failed_status_and_no_fake_zero(monkeypatch
     app.run()
     assert not app.exception
     table=app.dataframe[0].value
-    assert table.iloc[0][t('agent','en')]=='reviewer.one'
-    assert table.iloc[0][t('latest_score','en')]=='—'
+    assert table.iloc[0][t("reviewer","en")]=='reviewer.one'
+    import pandas as pd
+    assert pd.isna(table.iloc[0][t("score_column","en")])
     assert table.iloc[0][t('status','en')]==t('failed','en')
 
 
@@ -265,9 +266,19 @@ def test_super_admin_dashboard_and_controls(monkeypatch,lang):
     app.session_state.supabase_session=SimpleNamespace(expires_at=time.time()+1000,access_token='test',refresh_token='test')
     app.session_state.current_page='admin';app.run()
     assert not app.exception
-    assert any(c.label==t('reviews_enabled',lang) for c in app.checkbox)
-    assert t('admin_costs',lang) in app.selectbox(key='admin_section').options
-    assert 'admin_models' not in app.selectbox(key='admin_section').options
+    assert [m.label for m in app.metric][:2]==[t('metric_today',lang),t('metric_week',lang)]
+    app.session_state.admin_section='admin_team';app.run()
+    assert not app.exception
+    assert app.button(key='manage_'+actor.user_id).disabled
+    app.button(key='open_create_account').click().run()
+    assert not app.exception
+    assert any(i.label==t('password',lang) for i in app.text_input)
+    app.session_state.admin_section='admin_reviews';app.run()
+    assert not app.exception
+    app.session_state.admin_section='admin_settings';app.run()
+    assert not app.exception
+    labels=[b.label for b in app.button]
+    assert t('pause_reviews',lang) in labels and t('pause_website',lang) in labels
 
 
 def test_corrections_show_error_and_reference_crops_with_prominent_document_names(complete_extraction):
@@ -321,7 +332,7 @@ def test_maintenance_blocks_customer_pages_but_owner_can_resume(monkeypatch,role
     ui.session_state.auth_client=object()
     ui.session_state.supabase_session=SimpleNamespace(expires_at=time.time()+1000,access_token='test',refresh_token='test')
     ui.session_state.current_page='history'
-    ui.session_state.admin_section='admin_maintenance'
+    ui.session_state.admin_section='admin_settings'
     ui.run()
     assert not ui.exception
     assert not ui.get('file_uploader')

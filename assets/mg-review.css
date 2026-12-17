@@ -879,3 +879,52 @@ body [data-testid="stTabPanel"]:not([hidden]) { animation:var(--step-entry) .22s
     [data-testid="stMetric"],[data-testid="stVerticalBlock"],[class*="st-key-slot_"],[class*="st-key-card_"],
     [class*="st-key-usa_comparison_"]) { translate:none !important; scale:none !important; }
 }
+
+/* Administrator workspace. */
+.stApp .stMainBlockContainer .usage { list-style:none; margin:0; padding:0; display:grid; gap:.75rem; }
+.usage li { display:grid; grid-template-columns:minmax(5rem,8rem) 1fr auto; align-items:center; gap:.75rem; margin:0; }
+.usage-name, .member-name { overflow-wrap:anywhere; font-weight:600; }
+.usage-track { block-size:8px; border-radius:4px; background:var(--color-mist-soft); overflow:hidden; }
+.usage-track > span { display:block; block-size:100%; border-radius:4px; background:var(--color-navy); }
+.usage-track.full > span { background:var(--color-warn); }
+.usage-count { font-variant-numeric:tabular-nums; }
+.member-name, .member-note { display:block; }
+.member-note { color:var(--color-muted); font-size:.875rem; }
+.upload-order { margin:0; padding-inline-start:1.5rem; columns:3 12rem; }
+body .st-key-card_admin_team hr { margin:0; }
+body :is(.st-key-card_admin_chart,.st-key-card_admin_usage,.st-key-card_admin_team) { translate:none !important; }
+
+/* A working page: a short banner without the map, so the numbers are visible at once. */
+.stMainBlockContainer:has(.st-key-admin_bar) {
+  & [data-testid="stHeading"]:has(h1) { min-height:5rem; margin-bottom:1.5rem; }
+  & [data-testid="stHeading"]:has(h1)::after { display:none; }
+  & h1 { width:100%; font-size:2rem; }
+}
+.stApp .st-key-admin_bar {
+  background:white;
+  border:1px solid var(--color-line);
+  border-radius:1.5rem;
+  padding:.75rem 1.25rem .75rem .75rem;
+  box-shadow:var(--shadow-lift);
+  & .st-key-admin_section { width:auto; min-width:0; padding:0; border:0; box-shadow:none; background:transparent; }
+  & [role="radiogroup"] { border:0; padding:0; }
+}
+:is([dir="rtl"],.stApp:has([lang="ar"])) .st-key-admin_bar { padding:.75rem; }
+body .st-key-admin_numbers {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  & > * { width:100%; min-width:0; }
+  & [data-testid="stMetric"] { height:100%; border:0; box-shadow:none; padding:.25rem; }
+  & > * { background:white; border:1px solid var(--color-line); border-radius:var(--radius-card); box-shadow:var(--shadow-card); padding:.75rem 1rem; }
+}
+@media (max-width:640px) {
+  body .st-key-admin_numbers { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  body [class*="st-key-member_"] [data-testid="stHorizontalBlock"] {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:.75rem;
+    & > [data-testid="stColumn"] { width:100%; min-width:0; }
+    & > [data-testid="stColumn"]:last-child { grid-column:1 / -1; }
+  }
+}
+body .st-key-admin_numbers [data-testid="stMetricLabel"] :is(div,p) { white-space:normal; overflow:visible; text-overflow:clip; }

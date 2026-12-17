@@ -112,7 +112,7 @@ maintenance again, reserves its attempt atomically, and rechecks access before s
 Administrative writes retain live role checks. Sign-out clears browser state. Supabase's
 server-only service client reuses its HTTP pool; user auth clients remain isolated per browser.
 
-Each user has at most five review attempts per Cairo calendar day (midnight reset).
+Each user has at most seven review attempts per Cairo calendar day (midnight reset).
 Lower saved daily/hourly limits still apply to regular accounts. Approved Admin
 and Super Admin accounts have no hourly or daily cap. Failed attempts
 count. The database atomically enforces these limits. Initial factual+Gemini review uses
@@ -136,7 +136,7 @@ Copy `.env.example` to `.env` when setting up another machine. Configure SUPABAS
 SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY. Keep the service key server-side.
 Existing profile approvals, review-attempt quotas, maintenance controls and history remain
 in Supabase. Historical database migrations/data are preserved; historical model-usage tables remain untouched. Apply the new Gemini migration
-for its separate usage ledger and five-review calendar-day limit. Do not drop customer history during an upgrade.
+for its separate usage ledger and seven-review calendar-day limit. Do not drop customer history during an upgrade.
 
 ## Sentry errors
 
@@ -219,7 +219,7 @@ database migration is needed for these session-only review outputs.
 Approved Admin and Super Admin accounts have unlimited reviews, with no hourly
 or daily cap. Each submission verifies the live database role and records a
 review attempt through the server-only service client. Regular accounts retain
-the atomic database quota and maximum five reviews per Cairo calendar day.
+the atomic database quota and maximum seven reviews per Cairo calendar day.
 No database migration is needed for the admin exemption.
 
 Browser refresh restores login in the same tab using an opaque, random resume

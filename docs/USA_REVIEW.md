@@ -3,7 +3,7 @@
 Select USA to upload exactly DS-160, hotel booking(s), passport and client form.
 Canada and UK remain unavailable. USA has its own local pipeline and results UI;
 it never calls Gemini, requests FX rates, or runs Schengen validation/narrative rules.
-Regular accounts retain the server-side five-review daily quota; approved Admin
+Regular accounts retain the server-side seven-review daily quota; approved Admin
 and Super Admin accounts have no hourly or daily cap. Live action checks still apply.
 There is no additional database migration or dependency to install.
 

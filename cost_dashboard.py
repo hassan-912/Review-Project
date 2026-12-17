@@ -45,7 +45,6 @@ def category_averages(files):
 
 @st.fragment
 def render_estimator(lang,fx):
-    st.subheader(t('cost_calculator',lang))
     # Widget keys may be cleaned up when leaving this fragment's page. Keep
     # defaults in a non-widget state entry so remounting shows the same values
     # that the calculation uses, instead of new inputs with an old total.
@@ -70,7 +69,6 @@ def render_estimator(lang,fx):
 
 
 def render_cost_dashboard(client,session,lang='en'):
-    st.subheader(t('admin_costs',lang))
     now=datetime.now(ZoneInfo('Africa/Cairo'))
     periods=['cost_today','cost_month','cost_30_days']
     period=st.selectbox(t('cost_period',lang),periods,index=1,
@@ -79,14 +77,16 @@ def render_cost_dashboard(client,session,lang='en'):
     if period=='cost_month':start=start.replace(day=1)
     elif period=='cost_30_days':start-=timedelta(days=29)
     fx=dashboard_exchange(now.date().isoformat(),setting('USD_EGP_RATE',''))
-    render_estimator(lang,fx)
     try:
         rows=accounts.gemini_usage_rows(client,session,start.isoformat(),now.isoformat())
     except Exception:
         st.error(t('cost_unavailable',lang));return
     if not rows:
         st.info(t('cost_empty',lang))
-    render_cost_rows(rows,lang)
+    else:
+        render_cost_rows(rows,lang)
+    with st.expander(t('cost_calculator',lang),icon=':material/calculate:'):
+        render_estimator(lang,fx)
 
 
 @st.fragment

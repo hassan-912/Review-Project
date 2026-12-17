@@ -138,6 +138,7 @@ def test_upload_category_admin_page_does_not_fetch_team_tables(monkeypatch):
     for name in ('team_profiles','team_attempts','review_logs'):
         reader=Mock(side_effect=AssertionError('Unrelated section was queried'))
         monkeypatch.setattr(accounts,name,reader);readers.append(reader)
+    monkeypatch.setattr(accounts,'service_controls',lambda:dict(maintenance_enabled=False,reviews_enabled=True))
     ui=AppTest.from_string('''
 import app
 app._init_session_state()
@@ -145,7 +146,7 @@ app.render_admin_dashboard()
 ''')
     ui.session_state.actor=accounts.Actor('test','owner@example.com',True,'super_admin')
     ui.session_state.auth_client=object()
-    ui.session_state.admin_section='admin_uploads'
+    ui.session_state.admin_section='admin_settings'
     ui.session_state.category_order_cache=(time.monotonic(),list(CATEGORIES))
     ui.run()
     assert not ui.exception

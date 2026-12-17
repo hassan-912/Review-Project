@@ -37,6 +37,7 @@ class ReviewLimitError(AccountError):
 
 # Supabase Auth clamps configured minimums below six to six.
 MIN_PASSWORD_LENGTH = 6
+MAX_DAILY_REVIEWS = 7  # Also enforced by the database; see supabase/migrations/202612170001_daily_limit_seven.sql.
 
 
 def auth_client():
@@ -147,7 +148,7 @@ def create_team_account(client, session, username, password, role="user"):
             admin_client().rpc("set_team_approval", {"p_actor": actor.user_id, "p_target": user.id, "p_approved": True}).execute()
         else:
             admin_client().rpc("super_admin_update", {"p_actor": actor.user_id, "p_target": user.id, "p_role": role,
-                "p_approved": True, "p_hourly": 5, "p_daily": 5}).execute()
+                "p_approved": True, "p_hourly": 5, "p_daily": MAX_DAILY_REVIEWS}).execute()
     except Exception as exc:
         raise AccountError("account_create_failed") from exc
     return username
@@ -180,7 +181,7 @@ class Actor:
     role: str
     username: str = ""
     hourly_limit: int = 5
-    daily_limit: int = 5
+    daily_limit: int = MAX_DAILY_REVIEWS
 
     @property
     def unlimited_reviews(self):
@@ -203,7 +204,7 @@ def verified_actor(client, session, require_admin=False, require_approved=True, 
         raise AccountError("auth_unavailable") from exc
     profile = rows[0] if rows else {}
     actor = Actor(user.id, user.email or "", profile.get("is_approved") is True, profile.get("role", "user"), profile.get("username") or "",
-                  profile.get('hourly_limit',5),min(5,profile.get('daily_limit',5)))
+                  profile.get('hourly_limit',5),min(MAX_DAILY_REVIEWS,profile.get('daily_limit',MAX_DAILY_REVIEWS)))
     if (require_approved and not actor.approved or require_admin and (not actor.approved or actor.role not in ("admin","super_admin"))
             or require_super and (not actor.approved or actor.role != "super_admin")):
         raise AccountError("access_revoked")
@@ -262,7 +263,7 @@ def reserve_review(client, session, request_id=None, client_name=""):
                 "p_user_id": actor.user_id,
                 "p_request_id": request_id or str(uuid.uuid4()),
                 "p_hourly_limit": actor.hourly_limit,
-                "p_daily_limit": min(5,actor.daily_limit),
+                "p_daily_limit": min(MAX_DAILY_REVIEWS,actor.daily_limit),
             }).execute().data
     except AccountError:
         raise
@@ -287,13 +288,13 @@ def _review_limit_error(actor,now=None):
         daily=[stamp for stamp in stamps if stamp>=midnight]
         hourly=[stamp for stamp in stamps if stamp>now-timedelta(hours=1)]
         resets=[];periods=[]
-        for label,items,limit,window in (('hourly',hourly,actor.hourly_limit,1),('daily',daily,min(5,actor.daily_limit),24)):
+        for label,items,limit,window in (('hourly',hourly,actor.hourly_limit,1),('daily',daily,min(MAX_DAILY_REVIEWS,actor.daily_limit),24)):
             if len(items)>=limit:
                 resets.append(midnight+timedelta(days=1) if label=='daily' else items[len(items)-limit]+timedelta(hours=window))
                 periods.append(label)
         if not resets:return None
         return ReviewLimitError('limit_both' if len(periods)==2 else 'limit_'+periods[0],dict(
-            hour_used=len(hourly),hour_limit=actor.hourly_limit,day_used=len(daily),day_limit=min(5,actor.daily_limit),
+            hour_used=len(hourly),hour_limit=actor.hourly_limit,day_used=len(daily),day_limit=min(MAX_DAILY_REVIEWS,actor.daily_limit),
             retry_at=max(resets).astimezone(ZoneInfo('Africa/Cairo')).strftime('%d/%m/%Y %H:%M:%S')))
     except Exception:
         # Missing diagnostics must never turn a denied reservation into an allowance.
@@ -353,7 +354,7 @@ def team_attempts(client, session):
 
 def super_update(client, session, target_id, role, approved, hourly, daily):
     actor=verified_actor(client,session,require_super=True)
-    if role not in ("user","admin","super_admin") or not 1<=hourly<=100 or not 1<=daily<=5:
+    if role not in ("user","admin","super_admin") or not 1<=hourly<=100 or not 1<=daily<=MAX_DAILY_REVIEWS:
         raise AccountError("access_update_failed")
     try:
         admin_client().rpc("super_admin_update",{"p_actor":actor.user_id,"p_target":str(uuid.UUID(target_id)),

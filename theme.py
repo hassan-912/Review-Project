@@ -59,6 +59,7 @@ def direction_css(lang):
         .timeline th, [data-testid="stTable"] th {letter-spacing:0;}
         .stMain h1,.stMain h2,.stMain h3,.stMain h4,.stMain h5,.stMain h6 {text-align:right; letter-spacing:0 !important;}
         [data-testid="stDataFrame"] {direction:rtl;}
+        [data-testid="stDialog"] button[aria-label="Close"] {right:auto; left:24px;}
         """
     return ".stMain {direction:ltr; text-align:left;}"
 
