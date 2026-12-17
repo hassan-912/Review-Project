@@ -37,19 +37,31 @@ def pdf_bytes(*pages):
         return pdf.tobytes()
 
 
-@pytest.mark.parametrize('start',['2026-11-25','2026-11-26'])
-@pytest.mark.parametrize('end',['2026-11-28','2026-11-29'])
-def test_hr_exact_inward_allowance(complete_extraction,start,end):
-    d=complete_extraction
-    d.employment.approved_leave_start='2026-11-25';d.employment.approved_leave_end='2026-11-29'
+def set_trip(d,start,end):
     d.visa_form.intended_arrival=d.flight.departure_date=start
     d.visa_form.intended_departure=d.flight.return_date=end
     d.hotel=d.hotel[:1];d.hotel[0].check_in_date=start;d.hotel[0].check_out_date=end
+
+
+@pytest.mark.parametrize('start,end',[('2026-11-26','2026-11-28'),('2026-11-27','2026-11-28')])
+def test_hr_leave_strictly_surrounds_travel(complete_extraction,start,end):
+    d=complete_extraction
+    d.employment.approved_leave_start='2026-11-25';d.employment.approved_leave_end='2026-11-29'
+    set_trip(d,start,end)
     assert not _check_employment_leave_dates(d)
 
 
+@pytest.mark.parametrize('start,end',[('2026-11-25','2026-11-28'),('2026-11-26','2026-11-29')])
+def test_travel_on_a_leave_boundary_day_fails_but_is_not_critical(complete_extraction,start,end):
+    d=complete_extraction
+    d.employment.approved_leave_start='2026-11-25';d.employment.approved_leave_end='2026-11-29'
+    set_trip(d,start,end)
+    issues=_check_employment_leave_dates(d)
+    assert issues and all(i.severity==Severity.HIGH for i in issues)
+
+
 @pytest.mark.parametrize('start,end',[('2026-11-24','2026-11-29'),('2026-11-25','2026-11-30'),('2026-11-27','2026-11-29'),('2026-11-25','2026-11-27')])
-def test_hr_outward_dates_and_large_inward_gaps_fail(complete_extraction,start,end):
+def test_hr_travel_on_or_outside_leave_boundaries_fails(complete_extraction,start,end):
     d=complete_extraction
     d.employment.approved_leave_start='2026-11-25';d.employment.approved_leave_end='2026-11-29'
     d.visa_form.intended_arrival=start;d.visa_form.intended_departure=end
@@ -57,9 +69,36 @@ def test_hr_outward_dates_and_large_inward_gaps_fail(complete_extraction,start,e
     assert any(i.document_name=='Visa Application Form' and i.message_key=='hr.window' for i in issues)
 
 
-def test_travel_documents_have_no_one_day_or_three_day_tolerance(complete_extraction):
-    d=complete_extraction; d.flight.departure_date='2027-01-02'
-    assert any(i.document_name=='Flight Reservation' and i.expected_value=='2027-01-01' for i in _check_date_alignment(d))
+@pytest.mark.parametrize('doc',['visa_form','cover_letter','travel_plan'])
+def test_travel_documents_have_no_one_day_or_three_day_tolerance(complete_extraction,doc):
+    d=complete_extraction
+    if doc=='visa_form':d.visa_form.intended_arrival='2027-01-02'
+    elif doc=='cover_letter':d.cover_letter_text.start_date='2027-01-02'
+    else:d.travel_plan.start_date='2027-01-02'
+    names={'visa_form':'Visa Application Form','cover_letter':'Cover Letter','travel_plan':'Travel Itinerary'}
+    assert any(i.document_name==names[doc] and i.found_value=='2027-01-02' and i.expected_value=='2027-01-01'
+               for i in _check_date_alignment(d))
+
+
+def test_flight_and_hotel_are_compared_with_each_other(complete_extraction):
+    d=complete_extraction; d.flight.return_date='2027-01-11'
+    issues=[i for i in _check_date_alignment(d) if i.document_name=='Hotel Reservation']
+    assert [(i.field_name,i.found_value,i.expected_value) for i in issues]==[('check_out_date','2027-01-10','2027-01-11')]
+
+
+def test_document_matching_either_disagreeing_reference_is_not_double_counted(complete_extraction):
+    d=complete_extraction; d.flight.departure_date='2026-12-31'
+    issues=_check_date_alignment(d)
+    # One flight/hotel conflict; the form matches the hotel, so it is not also flagged.
+    assert [(i.document_name,i.field_name) for i in issues]==[('Hotel Reservation','check_in_date')]
+
+
+def test_visa_form_is_reference_only_without_flight_and_hotel_dates(complete_extraction):
+    d=complete_extraction
+    d.flight.departure_date=d.flight.return_date=None
+    for hotel in d.hotel:hotel.check_in_date=hotel.check_out_date=None
+    d.travel_plan.start_date='2027-01-02'
+    assert any(i.document_name=='Travel Itinerary' and i.expected_value=='2027-01-01' for i in _check_date_alignment(d))
 
 
 @pytest.mark.parametrize('other',['ANNA MARIA VAN DER BERG','ANNA VAN DER BERG','VAN DER BERG, ANNA'])

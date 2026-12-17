@@ -14,19 +14,20 @@ def appointment(**values):
                            appointment_time='10:00',text='Embassy appointment: 01/12/2026 at 10 AM',**values)
 
 
-def test_requested_example_rejects_50_days_and_recommends_january_30(complete_extraction):
+def test_requested_example_rejects_40_days_and_recommends_january_20(complete_extraction):
     data=complete_extraction
     data.appointments=[appointment()]
-    data.visa_form.intended_arrival=data.flight.departure_date='2027-01-20'
-    data.hotel=data.hotel[:1];data.hotel[0].check_in_date='2027-01-20'
+    data.visa_form.intended_arrival=data.flight.departure_date='2027-01-10'
+    data.hotel=data.hotel[:1];data.hotel[0].check_in_date='2027-01-10'
     issues=appointment_issues(data)
     assert len(issues)==3
-    assert all('2027-01-30' in item.expected_value and '50 days' in item.recommended_fix for item in issues)
+    assert all('2027-01-20' in item.expected_value and '40 days' in item.recommended_fix for item in issues)
+    assert all('50 calendar days' in item.recommended_fix and 'up to 5 fewer' in item.recommended_fix for item in issues)
     assert all(item.reference_evidence[0]['source_file']=='appointment.pdf' for item in issues)
-    assert all('30/01/2027' in item.fix_ar for item in issues)
+    assert all('20/01/2027' in item.fix_ar for item in issues)
 
 
-@pytest.mark.parametrize('gap,expected',[(0,True),(-1,True),(49,True),(50,True),(59,True),(60,False),(61,False),(120,False)])
+@pytest.mark.parametrize('gap,expected',[(0,True),(-1,True),(40,True),(44,True),(45,False),(49,False),(50,False),(51,False),(60,False),(120,False)])
 def test_appointment_buffer_boundaries(complete_extraction,gap,expected):
     data=complete_extraction;data.appointments=[appointment()]
     value=(date(2026,12,1)+timedelta(days=gap)).isoformat()
@@ -45,7 +46,7 @@ def test_no_appointment_is_optional_but_conflicting_letters_need_verification(co
 def test_every_hotel_checked_and_valid_starts_do_not_hide_early_hotel(complete_extraction):
     data=complete_extraction;data.appointments=[appointment()]
     data.visa_form.intended_arrival=data.flight.departure_date='2027-02-01'
-    data.hotel[0].check_in_date='2027-02-01';data.hotel[1].check_in_date='2027-01-20'
+    data.hotel[0].check_in_date='2027-02-01';data.hotel[1].check_in_date='2027-01-10'
     issues=appointment_issues(data)
     assert len(issues)==1 and issues[0].document_name=='Hotel Reservation (2)'
 

@@ -64,7 +64,7 @@ app.render_upload_ui()
     assert not ui.exception and len(labels)==11
     assert t('doc_national_id_translation',lang) not in labels
     assert t('doc_bank_declaration',lang) not in labels
-    assert any(caption.value==t('combined_hint_schengen',lang) for caption in ui.caption)
+    assert not any(caption.value==t('combined_hint_schengen',lang) for caption in ui.caption)  # no helper text under the uploads
 
 
 def test_dedicated_spain_uploads_and_general_supporting_files_are_all_retained(monkeypatch):
@@ -134,7 +134,7 @@ def test_access_screen_in_each_language(lang):
 
 
 @pytest.mark.parametrize('lang',['en','ar'])
-@pytest.mark.parametrize('page',['review','history','admin','how'])
+@pytest.mark.parametrize('page',['review','history','admin'])
 def test_approved_pages_are_bilingual(monkeypatch,lang,page):
     actor=accounts.Actor('00000000-0000-0000-0000-000000000001','test@example.com',True,'admin')
     monkeypatch.setattr(accounts,'verified_actor',lambda *a,**kw:actor)
@@ -165,22 +165,36 @@ def test_failed_legacy_restore_clears_url_and_explains(monkeypatch):
 
 
 @pytest.mark.parametrize('lang',['en','ar'])
-def test_signup_has_username_and_accepts_six_characters(monkeypatch,lang):
-    from unittest.mock import Mock
-    signup=Mock();monkeypatch.setattr(accounts,'signup',signup)
+def test_sign_in_screen_has_no_self_signup(lang):
     app=AppTest.from_file(APP_PATH,default_timeout=30)
     app.session_state.lang=lang
-    app.session_state.access_mode='create_account'
     app.session_state.auth_client=object()
     app.run()
-    app.text_input(key='signup_username').set_value('reviewer.one')
-    app.text_input(key='email').set_value('reviewer@example.com')
+    assert not app.exception
+    labels={button.label for button in app.button}
+    assert t('sign_in',lang) in labels and t('create_account',lang) not in labels
+    assert not any(h.value==t('pending_title',lang) for h in app.subheader)
+    assert app.text_input(key='email').label==t('username_or_email',lang)
+
+
+@pytest.mark.parametrize('lang',['en','ar'])
+def test_sign_in_accepts_a_username(monkeypatch,lang):
+    from unittest.mock import Mock
+    session=SimpleNamespace(expires_at=time.time()+1000,access_token='test',refresh_token='test')
+    sign_in=Mock(return_value=session);monkeypatch.setattr(accounts,'sign_in',sign_in)
+    actor=accounts.Actor('00000000-0000-0000-0000-000000000001','salma.yousry@mgvisa.invalid',True,'user','salma.yousry')
+    monkeypatch.setattr(accounts,'verified_actor',lambda *a,**kw:actor)
+    monkeypatch.setattr(accounts,'refresh_if_needed',lambda client,session:session)
+    app=AppTest.from_file(APP_PATH,default_timeout=30)
+    app.session_state.lang=lang
+    app.session_state.auth_client=object()
+    app.run()
+    app.text_input(key='email').set_value('Salma Yousry')
     app.text_input(key='password').set_value('abcdef')
-    app.text_input(key='confirm_password').set_value('abcdef')
-    next(b for b in app.button if b.label==t('create_account',lang)).click().run()
-    assert not app.exception and signup.call_count==1
-    assert signup.call_args.args[1:]==('reviewer.one','reviewer@example.com','abcdef')
-    assert any(x.value==t('signup_success',lang) for x in app.success)
+    next(b for b in app.button if b.label==t('sign_in',lang)).click().run()
+    assert not app.exception
+    assert sign_in.call_args.args[1:]==('Salma Yousry','abcdef')
+    assert app.session_state.supabase_session is session
 
 
 def test_admin_attempts_show_username_failed_status_and_no_fake_zero(monkeypatch):
@@ -284,7 +298,7 @@ ui['render_fix_checklist'](st.session_state.test_result['issues'],st.session_sta
     assert len(app.get('image'))==2
     assert app.session_state.test_result.get('reference_images_v1')
     assert any(item.value=='Flight Reservation' for item in app.subheader)
-    assert app.session_state.test_result.get('correction_images_v3')
+    assert app.session_state.test_result.get('correction_images_v4')
     assert any('flight.pdf' in item.value for item in app.text)
     assert any('passport.pdf' in item.value for item in app.text)
 
@@ -333,7 +347,7 @@ app.render_fix_checklist(st.session_state.issues)
         ui.session_state.lang=lang;ui.session_state.issues=issues;ui.run()
         assert not ui.exception
         from i18n import issue_text
-        assert '30/01/2027' in issue_text(issues[0],lang)[1]
+        assert '20/01/2027' in issue_text(issues[0],lang)[1]
 
 
 def test_maintenance_guest_has_only_management_sign_in(monkeypatch):
@@ -459,7 +473,7 @@ app.render_upload_ui()
         ui.selectbox(key='schengen_country').set_value(country).run()
         assert all(t('under_processing',lang) not in label for label in ui.selectbox(key='schengen_country').options)
         assert len(ui.get('file_uploader'))==(13 if country=='spain' else 11)
-        assert any(t('schengen_workspace',lang,destination=t('country_'+country,lang))==caption.value for caption in ui.caption)
+        assert not any(t('schengen_workspace',lang,destination=t('country_'+country,lang))==caption.value for caption in ui.caption)
         control=ui.segmented_control(key='trip_type')
         assert any(t('trip_tourism',lang) in label for label in control.options)
         assert any(t('trip_business',lang) in label and t('under_processing',lang) in label for label in control.options)

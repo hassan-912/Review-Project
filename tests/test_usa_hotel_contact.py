@@ -107,7 +107,7 @@ _comparison_evidence(issue,result,'en')
     cache=ui.session_state.result.get('reference_images_v1')
     assert cache and all('hotel.pdf' in key and 'ds160.pdf' not in key for key in cache)
     assert all(value is not None for value in cache.values())
-    assert all('ds160.pdf' in key for key in ui.session_state.result['correction_images_v3'])
+    assert all('ds160.pdf' in key for key in ui.session_state.result['correction_images_v4'])
 
 
 def test_bilingual_word_client_table_has_native_section_provenance_and_no_secrets():

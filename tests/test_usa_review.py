@@ -210,7 +210,7 @@ app.render_upload_ui()
     assert not ui.exception
     assert [u.proto.label for u in ui.get('file_uploader')]==[t('doc_'+key,lang) for key in USA_CATEGORIES]
     assert not ui.selectbox
-    assert any(c.value==t('usa_privacy',lang) for c in ui.caption)
+    assert not any(c.value==t('usa_privacy',lang) for c in ui.caption)
     assert not any(t('program_usa',lang) in option and t('under_processing',lang) in option for option in ui.segmented_control(key='visa_program').options)
     ui.segmented_control(key='visa_program').set_value('schengen').run()
     assert not ui.exception and ui.session_state.upload_generation==1

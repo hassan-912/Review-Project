@@ -44,7 +44,6 @@ def _comparison_evidence(issue,result,lang):
     def native_images(locations):
         for location in locations[:2]:
             if not location.get('native_section'):continue
-            st.caption(t('usa_converted_text_evidence',lang))
             if png:=_native_evidence_image(location,result):st.image(png,width='content')
             else:st.caption(t('error_region_unavailable',lang))
     wrong,right=st.columns(2)
@@ -112,7 +111,8 @@ def _problems(result,lang):
     problems=[issue for issue in result['issues'] if issue.affects_score or issue.field_name=='passport_identity']
     st.subheader(t('usa_evidence_title',lang))
     if not problems:st.info(t('no_confirmed_mismatches',lang))
-    for index,issue in enumerate(problems):
+    from report_view import filter_findings
+    for index,issue in enumerate(filter_findings(problems,lang,'usa_document_filter') if problems else []):
         title,_=issue_text(issue,lang)
         if issue.field_name=='passport_identity':
             title=t('usa_wrong_passport_title' if issue.affects_score else 'usa_wrong_passport_possible',lang)
@@ -124,8 +124,6 @@ def _problems(result,lang):
 
 def render_usa_report(result,lang='en'):
     st.subheader(t('usa_results',lang))
-    st.caption(t('usa_privacy',lang))
-    st.caption(t('usa_source_explainer',lang))
     checks=result['usa_checks']
     identity=any(check.get('identity_conflict') for check in checks)
     verification=[c for c in checks if c['status']=='needs_verification' and not c.get('identity_conflict')
@@ -136,28 +134,30 @@ def render_usa_report(result,lang='en'):
             sum(c['status']=='mismatch' for c in checks),border=True)
         st.metric(t('usa_verification',lang),len(verification),border=True)
     if result.get('incomplete'):st.warning(t('usa_incomplete',lang))
+    downloads=st.container(horizontal=True,vertical_alignment='center')
     _problems(result,lang)
     if verification:
         notes=st.expander(t('usa_verification',lang),on_change='rerun')
         if notes.open:
             with notes:
-                st.caption(t('usa_field_unavailable',lang))
                 st.dataframe(verification_rows(result,verification,lang),hide_index=True,width='stretch')
-    if result.get('converted_sources'):st.caption(t('converted_copy_note',lang))
     # No documents or extracted answers are added to the shared usage ledger.
     data=dict(engine=result['engine'],external_ai_requests=0,incomplete=result['incomplete'],
         documents=result['usa_documents'],checks=checks)
     with st.expander(t('usa_fields',lang),on_change='rerun') as details:
         if details.open:st.json(data,expanded=2)
-    st.download_button(t('usa_download_json',lang),json.dumps(data,ensure_ascii=False,indent=2).encode(),
-        file_name='MG-USA-review.json',mime='application/json',on_click='ignore')
     from pdf_report import build_pdf_report
-    pdfs=result.setdefault('usa_pdfs',{})
+    from review_checklist import build_checklist
+    from report_view import correction_images
+    pdfs=result.setdefault('usa_pdfs_v3',{})
     def download():
         if lang not in pdfs:
             pdfs[lang]=build_pdf_report(result['extraction'],result['issues'],result['score'],lang=lang,
-                client_name=result.get('client_name',''),corrections_only=True)
+                client_name=result.get('client_name',''),corrections_only=True,checklist=build_checklist(result),
+                images=lambda issue:correction_images(issue,result))
         return pdfs[lang]
-    st.download_button(t('download_corrections',lang),download,file_name='MG-USA-corrections.pdf',
-        mime='application/pdf',on_click='ignore')
-    st.caption(t('usa_not_eligibility',lang))
+    with downloads:
+        st.download_button(t('download_corrections',lang),download,file_name='MG-USA-corrections.pdf',
+            mime='application/pdf',icon=':material/download:',on_click='ignore')
+        st.download_button(t('usa_download_json',lang),json.dumps(data,ensure_ascii=False,indent=2).encode(),
+            file_name='MG-USA-review.json',mime='application/json',on_click='ignore')

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass, field
 from io import BytesIO
 
@@ -20,6 +21,7 @@ class SourceFile:
     mime: str
     data: bytes
     pages: int
+    printed: list[str] | None = None  # every page's own text: sent instead of the PDF
     _text: dict[int, str] = field(default_factory=dict, repr=False)
 
     def page_text(self, page: int) -> str:
@@ -63,6 +65,21 @@ def _jpeg(raw: bytes) -> bytes:
         return output.getvalue()
 
 
+def lighter_scan(raw: bytes) -> bytes:
+    """A heavy scan-only PDF as grey 150 dpi pages, which stay readable at a fraction of the upload.
+    Anything with text, annotations or already light pages is returned unchanged."""
+    with pymupdf.open(stream=raw, filetype='pdf') as source:
+        if len(raw) <= 150_000 * len(source) or any(page.get_text().strip() or list(page.annots() or []) for page in source):
+            return raw
+        with pymupdf.open() as target:
+            for page in source:
+                pixmap = page.get_pixmap(dpi=150, alpha=False, colorspace=pymupdf.csGRAY)
+                target.new_page(width=page.rect.width, height=page.rect.height).insert_image(
+                    pymupdf.Rect(0, 0, page.rect.width, page.rect.height), stream=pixmap.tobytes('jpg', jpg_quality=50))
+            light = target.tobytes(garbage=3, deflate=True)
+    return light if len(light) < len(raw) * .8 else raw
+
+
 def shrink_pdf(raw: bytes, dpi: int = 150) -> bytes:
     """Re-render an oversized (usually scanned) PDF as JPEG pages; used only above the inline limit."""
     with pymupdf.open(stream=raw, filetype='pdf') as source, pymupdf.open() as target:
@@ -73,6 +90,25 @@ def shrink_pdf(raw: bytes, dpi: int = 150) -> bytes:
         return target.tobytes(garbage=3, deflate=True)
 
 
+def printed_pages(raw: bytes, category: str) -> list[str] | None:
+    """The text of a digital PDF, a few KB instead of megabytes of layout and fonts. None means send the PDF:
+    scans, pages with little text, fillable forms, notes, pages that are mostly a picture, and bank statements
+    (an empty debit or credit cell only shows in the layout)."""
+    if category in ('passport', 'bank_statement'):
+        return None
+    pages = []
+    with pymupdf.open(stream=raw, filetype='pdf') as pdf:
+        for page in pdf:
+            text = page.get_text(sort=True).strip()
+            covered = max((abs(pymupdf.Rect(info['bbox']) & page.rect) for info in page.get_image_info()), default=0)
+            if len(text) < 200 or '\ufffd' in text or covered > .5 * abs(page.rect) or any(page.widgets()) or any(page.annots()):
+                # A short last page of a digital document is fine as long as it holds no picture.
+                if not (pages and text and not covered and '\ufffd' not in text):
+                    return None
+            pages.append(re.sub(r'[ \t]{3,}', '   ', text)[:20_000])
+    return pages or None
+
+
 def prepare_files(uploaded: dict[str, list[tuple[str, bytes]]], limit_bytes: int | None = None) -> list[SourceFile]:
     """Run after document_ingestion.normalize_uploads: inputs are PDFs or images."""
     files = []
@@ -80,12 +116,13 @@ def prepare_files(uploaded: dict[str, list[tuple[str, bytes]]], limit_bytes: int
         for name, raw in group:
             file_id = f'F{len(files) + 1}'
             if name.lower().endswith('.pdf'):
-                data = raw
+                # Passports keep every detail: the number and the machine-readable lines are tiny.
+                data = raw if category == 'passport' else lighter_scan(raw)
                 if limit_bytes and len(data) * 4 // 3 > limit_bytes:  # the limit is on the base64 size
                     data = shrink_pdf(data)
                 with pymupdf.open(stream=data, filetype='pdf') as pdf:
                     pages = len(pdf)
-                files.append(SourceFile(file_id, name, category, 'application/pdf', data, pages))
+                files.append(SourceFile(file_id, name, category, 'application/pdf', data, pages, printed_pages(raw, category)))
             else:
                 files.append(SourceFile(file_id, name, category, 'image/jpeg', _jpeg(raw), 1))
     return files
@@ -96,7 +133,7 @@ def batches(files: list[SourceFile], limit_bytes: int, max_files: int | None = N
     groups: list[list[SourceFile]] = []
     size = 0
     for item in files:
-        encoded = len(item.data) * 4 // 3
+        encoded = sum(map(len, item.printed)) if item.printed else len(item.data) * 4 // 3
         if groups and size + encoded <= limit_bytes and (max_files is None or len(groups[-1]) < max_files):
             groups[-1].append(item)
             size += encoded
@@ -111,5 +148,8 @@ def parts(batch: list[SourceFile]) -> list[dict]:
     for item in batch:
         unit = 'page' if item.pages == 1 else 'pages'
         result.append({'text': f'File {item.file_id} (upload slot: {item.category}, {item.pages} {unit})'})
+        if item.printed:
+            result.append({'text': '\n'.join(f'[File {item.file_id}, page {number}, printed text]\n{text}' for number, text in enumerate(item.printed, 1))})
+            continue
         result.append({'inlineData': {'mimeType': item.mime, 'data': base64.b64encode(item.data).decode()}})
     return result

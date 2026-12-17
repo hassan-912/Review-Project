@@ -51,7 +51,7 @@ def test_daily_limit_before_and_during(env, monkeypatch):
     monkeypatch.setattr(gemini_gate, 'requests_left', lambda model: dict(left_today=0, limit=20, resets_at=RESET))
     assert run()['status'] == 'daily_limit' and env.ledger.reserved == []
     monkeypatch.setattr(gemini_gate, 'requests_left', lambda model: dict(left_today=3, limit=20, resets_at=RESET))
-    def limited(files, sink, on_wait=None):
+    def limited(files, sink, on_wait=None, deadline=None):
         raise gemini_gate.DailyLimitReached(RESET)
     monkeypatch.setattr(service, 'extract', limited)
     status = run()
@@ -60,14 +60,14 @@ def test_daily_limit_before_and_during(env, monkeypatch):
 
 
 def test_unavailable_keeps_data_untouched(env, monkeypatch):
-    monkeypatch.setattr(service, 'extract', lambda files, sink, on_wait=None: (_ for _ in ()).throw(ExtractionUnavailable('x')))
+    monkeypatch.setattr(service, 'extract', lambda files, sink, on_wait=None, deadline=None: (_ for _ in ()).throw(ExtractionUnavailable('x')))
     data = VisaDocumentExtraction(extraction_mode='local')
     status = service.run_extraction({}, data, client=None, session=None, attempt_id='a')
     assert status['status'] == 'unavailable' and data.review_provenance == {}
 
 
 def test_completed_records_usage_cost_and_documents(env, monkeypatch):
-    def fake_extract(files, sink, on_wait=None):
+    def fake_extract(files, sink, on_wait=None, deadline=None):
         sink(dict(input_tokens=1000, output_tokens=100, thinking_tokens=0, cached_input_tokens=0,
                   billable_output_tokens=100, usage_known=True))
         return ExtractionReply(limitations=['hotel.pdf: ignored fields'])
@@ -77,7 +77,7 @@ def test_completed_records_usage_cost_and_documents(env, monkeypatch):
     assert status['status'] == 'completed' and status['requests_left'] == 10
     final = env.ledger.saved[-1]
     assert final['status'] == 'completed' and final['input_tokens'] == 1000 and final['cost_usd'] > 0
-    assert env.ledger.reserved[0]['model'] == 'gemini-3.8-flash'
+    assert env.ledger.reserved[0]['model'] == 'gemini-3.5-flash-lite'
     assert 'hotel.pdf: ignored fields' in data.review_limitations
     assert not any(key in final for key in ('prompt', 'response', 'document_text'))
 

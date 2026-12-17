@@ -55,6 +55,8 @@ _add('review_starting','Starting document review…','جارٍ بدء مراجع
 _add('corrections_title','Corrections needed ({count})','التعديلات المطلوبة ({count})')
 _add('incorrect_value','Found in the document','القيمة الموجودة في المستند')
 _add('correct_value','Expected value','القيمة المطلوبة')
+_add('screenshot_working','Finding the exact place…','جارٍ تحديد الموضع بدقة…')
+_add('passport_value','In the passport','الموجود في جواز السفر')
 _add('missing_value','Missing','غير موجود')
 _add('passport_upload_missing','No passport was uploaded. Add the passport image or PDF in the Passport section, then run the review again.','لم يتم رفع جواز السفر. أضف صورة الجواز أو ملف PDF في خانة جواز السفر، ثم أعد تشغيل المراجعة.')
 _add('reference_source','Reference','المصدر المرجعي')
@@ -394,6 +396,8 @@ _FIELDS = {
     "field_of_work": ("Professional sector", "القطاع المهني"),
     "invitation_topic": ("Business invitation purpose", "غرض دعوة العمل"),
     "field_of_work vs invitation_topic": ("Sector and business purpose", "القطاع وغرض رحلة العمل"),
+    "intended_arrival": ("Arrival date", "تاريخ الوصول"),
+    "intended_departure": ("Departure date", "تاريخ المغادرة"),
     "hotel": ("Accommodation evidence", "مستندات الإقامة"),
     "hotel_coverage_gap": ("Accommodation coverage gap", "فجوة في تغطية الإقامة"),
     "hotel_date_order": ("Accommodation date order", "ترتيب مواعيد الإقامة"),
@@ -456,7 +460,7 @@ ISSUE_AR = {
     "validation.05": "تاريخ الميلاد في نموذج الطلب لا يطابق الجواز. صحّح النموذج وفق بيانات الجواز.",
     "validation.07": "تعذّر تحديد مبلغ التغطية الطبية. أرفق وثيقة تُظهر المبلغ باليورو بوضوح.",
     "validation.08": "التغطية الطبية أقل من الحد المطلوب البالغ 30,000 يورو. اطلب وثيقة تأمين بتغطية كافية.",
-    "validation.09": "تعذّر تحديد الوجهة الرئيسية. أرفق خطة توضح عدد ليالي الإقامة في كل دولة.",
+    "validation.09": "تعذّر تحديد الوجهة الرئيسية من حجز الفندق الأول. تأكد من ظهور مدينة الفندق بوضوح في الحجز.",
     "validation.10": "الوجهة المعلنة تختلف عن الدولة ذات أطول إقامة. راجع جهة تقديم الطلب وفق توزيع ليالي الرحلة.",
     "validation.11": "تعذّر قراءة تاريخ انتهاء الجواز. ارفع نسخة كاملة وواضحة من صفحة البيانات.",
     "validation.12": "انتهت صلاحية الجواز. جدّد الجواز قبل تقديم طلب التأشيرة.",
@@ -539,11 +543,11 @@ ISSUE_AR.update({
     'context.reservation_validity':'انتهت نافذة السداد المطبوعة في هذه النسخة. اطلب تأكيداً حديثاً من الشركة أو حجزاً صالحاً؛ لا تثبت هذه النسخة وحدها أن الحجز ألغي ولا تعني وجوب شراء تذكرة.',
     'context.translation_honorific':'اطلب تصحيح لقب مقدم الطلب في الترجمة وفق الجواز. هذا خطأ في الصياغة وليس دليلاً على اختلاف هوية مقدم الطلب.',
     'context.cover_letter_completeness':'أضف أو أكمل الخطاب التوضيحي ليشرح الغرض من الزيارة والتمويل والارتباط ببلد الإقامة، بوقائع تدعمها المستندات وقائمة بالمرفقات. خطة الأنشطة وحدها ليست خطاباً توضيحياً.',
-    'context.destination_country':'صحح خانة الوجهة الرئيسية في نموذج الطلب لتوافق الدولة ذات الإقامة الرئيسية الفعلية. خانة أول دخول منفصلة عنها.',
+    'context.destination_country':'صحح خانة الوجهة الرئيسية في نموذج الطلب لتوافق دولة حجز الفندق الأول. خانة أول دخول منفصلة عنها.',
     "identity.name_format":"استخدم الاسم الكامل في جواز السفر أو الاسم الأول واسم العائلة الكامل فقط، وبنفس التهجئة. لا تقبل الأسماء الفارغة.",
-    "dates.exact":"يجب أن تتطابق مواعيد الرحلة مع التواريخ في نموذج طلب التأشيرة دون هامش زمني. صحح المستند المختلف وفق المواعيد المؤكدة.",
+    "dates.exact":"يجب أن تتطابق مواعيد الرحلة مع حجز الطيران والفندق. صحح المستند المختلف وفق المواعيد المحجوزة.",
     "dates.boundary":"موعد المستند خارج فترة السفر في نموذج الطلب. اجعل الحجوزات والخطة تغطي الفترة الصحيحة كاملة.",
-    "hr.window":"تبدأ الرحلة في أول يوم للإجازة المعتمدة أو اليوم التالي، وتنتهي في آخر يوم أو اليوم السابق. لا يجوز السفر قبل بداية الإجازة أو بعد نهايتها.",
+    "hr.window":"يجب أن تبدأ الإجازة المعتمدة قبل يوم بداية السفر وأن تنتهي بعد يوم نهاية السفر. لا يُقبل السفر في أول يوم للإجازة أو آخر يوم لها.",
     "support.conflict":"توجد بيانات متعارضة بين المستند الداعم والمستندات المرجعية. قارن القيم المعروضة مع الأصول وصحح التعارض قبل التقديم.",
     "support.unverified":"تعذّر تأكيد هذه المعلومة من المستندات المرفقة. اطلب دليلاً واضحاً أو تحقق من جهة الإصدار؛ توافق النصوص لا يثبت الأصالة.",
     "evidence.incomplete":"لم تُقرأ بعض الصفحات أو لم يمكن تتبع البيانات إلى مصدر واضح. راجع الأصول وأرفق نسخة أوضح أو تحقق يدوياً قبل الاعتماد على النتيجة.",
@@ -569,7 +573,7 @@ for item in [
     ('management_sign_in','Administrator sign-in','تسجيل دخول الإدارة'),
     ('check_service','Check service status','التحقق من حالة الخدمة'),
     ('service_unavailable','Service status is unavailable. Please try again shortly.','تعذر التحقق من حالة الخدمة. يرجى المحاولة بعد قليل.'),
-    ('appointment_hint','Upload the actual embassy/visa-centre appointment letter. Our planning rule requires travel to start at least 60 calendar days after the appointment; this is not an embassy processing guarantee.','ارفع خطاب موعد السفارة أو مركز التأشيرات. تشترط قاعدة التخطيط لخدمتنا بدء السفر بعد الموعد بـ60 يوماً تقويمياً على الأقل؛ وليست ضماناً لمدة معالجة السفارة.'),
+    ('appointment_hint','Upload the actual embassy/visa-centre appointment letter. Our planning rule asks for travel to start about 50 calendar days after the appointment (45 or more is accepted); this is not an embassy processing guarantee.','ارفع خطاب موعد السفارة أو مركز التأشيرات. تشترط قاعدة التخطيط لخدمتنا بدء السفر بعد الموعد بنحو 50 يوماً تقويمياً (ويُقبل 45 يوماً أو أكثر)؛ وليست ضماناً لمدة معالجة السفارة.'),
 
 ]:
     _add(*item)
@@ -660,7 +664,7 @@ for _cost_item in (
  ('cost_col_avg_output_tokens','Average output + thinking tokens','متوسط رموز الإخراج والتفكير'),
  ('cost_col_avg_cost_egp','Average EGP cost','متوسط التكلفة بالجنيه'),
  ('cost_col_fallback_from','Quota fallback from','النموذج الذي بلغ حد الاستخدام'),
- ('reasoning_fallback_used','Gemini 3.8 reached its quota. This review used Gemini 3.6 Flash.','بلغ Gemini 3.8 حد الاستخدام. استُخدم Gemini 3.6 Flash لهذه المراجعة.'),
+ ('reasoning_fallback_used','{first} was busy or out of requests. This check used {used}.','كان {first} مشغولاً أو استنفد طلباته. استُخدم {used} في هذا الفحص.'),
 ):_add(*_cost_item)
 _add('cost_requests','AI reviews','مراجعات الذكاء الاصطناعي')
 
@@ -728,6 +732,11 @@ _add('field_passport_identity','Passport holder','صاحب جواز السفر')
 _add('field_hotel_name','Hotel name','اسم الفندق')
 _add('field_us_contact_hotel','DS-160 U.S. contact — hotel workflow','جهة الاتصال الأمريكية في DS-160 — مسار الفندق')
 _add('usa_contact_hotel_workflow','This review workflow expects hotel contact information when a hotel booking is supplied. Compare the DS-160 contact section with the hotel details printed on the booking.','يتطلب مسار المراجعة هذا بيانات اتصال الفندق عند تقديم حجز فندقي. قارن قسم جهة الاتصال في DS-160 ببيانات الفندق المطبوعة على الحجز.')
+for _field,_en,_ar in (('payer_name','Person paying for the trip','المتكفل بمصاريف الرحلة'),('relative_name','Relative in the U.S.','القريب في الولايات المتحدة'),
+    ('previous_employer_phone','Previous employer phone','هاتف جهة العمل السابقة'),('previous_start_date','Previous job start date','تاريخ بدء العمل السابق'),
+    ('previous_end_date','Previous job end date','تاريخ ترك العمل السابق'),('payer_phone','Payer phone','هاتف المتكفل'),('native_name','Name in Arabic','الاسم بالعربية'),
+    ('placeholders','Unfinished letter','خطاب غير مكتمل')):_add('field_'+_field,_en,_ar)
+_add('doc_invitation','Invitation letter','خطاب الدعوة')
 _add('usa_checked_document','Document being checked','المستند الجاري فحصه')
 _add('usa_comparison_document','Comparison document','المستند المستخدم للمقارنة')
 _add('usa_checked_value','Value in the checked document','القيمة في المستند الجاري فحصه')
@@ -783,3 +792,57 @@ _add('budget_payment_assumption','Bookings without explicit payment confirmation
 
 _add('supporting_translation_hint','Upload the Arabic original and matching English translation together or as separate files. Arabic anchors the translation comparison.','ارفع الأصل العربي وترجمته الإنجليزية المطابقة معاً أو في ملفات منفصلة. يُعتمد الأصل العربي مرجعاً لمقارنة الترجمة.')
 _add('bank_large_credit_absolute','On {date}, credits of {amount} {currency} meet the EGP 500,000 rule. Their share of total incoming funds could not be verified; explain and document the source.','ظهرت في {date} إضافات بقيمة {amount} {currency} تستوفي حد 500,000 جنيه. تعذّر التحقق من حصتها من إجمالي الإيداعات؛ وضّح مصدرها وأرفق ما يؤيده.')
+
+# Team accounts: administrators create every account; anyone may choose any 6+ character password.
+_add('access_description','Sign in with the account your administrator created for you.','سجّل الدخول بالحساب الذي أنشأه لك مسؤول النظام.')
+_add('username_or_email','Username or email','اسم المستخدم أو البريد الإلكتروني')
+_add('login_failed','Incorrect username or password.','اسم المستخدم أو كلمة المرور غير صحيحة.')
+_add('no_signup_hint','New accounts are created by an administrator. Ask your administrator if you need access or forgot your password.','ينشئ مسؤول النظام الحسابات الجديدة. تواصل معه إذا احتجت إلى حساب أو نسيت كلمة المرور.')
+_add('password_short','Use at least 6 characters. Any letters, numbers or symbols are fine.','استخدم 6 أحرف على الأقل. أي حروف أو أرقام أو رموز مقبولة.')
+_add('account_disabled','This account is not active. Ask an administrator to enable it.','هذا الحساب غير مفعّل. اطلب من مسؤول النظام تفعيله.')
+_add('my_account','My account','حسابي')
+_add('change_password','Change password','تغيير كلمة المرور')
+_add('current_password','Current password','كلمة المرور الحالية')
+_add('current_password_wrong','The current password is incorrect.','كلمة المرور الحالية غير صحيحة.')
+_add('password_change_failed','The password could not be changed. Please try again.','تعذّر تغيير كلمة المرور. حاول مرة أخرى.')
+_add('password_updated','Password changed.','تم تغيير كلمة المرور.')
+_add('create_team_account','Create an account','إنشاء حساب')
+_add('create_team_account_hint','The person signs in with this username and password, and can change the password later.','يسجّل الشخص الدخول باسم المستخدم وكلمة المرور هذين، ويمكنه تغيير كلمة المرور لاحقاً.')
+_add('account_created','Account "{username}" is ready to use.','الحساب «{username}» جاهز للاستخدام.')
+_add('account_create_failed','The account could not be created. Please try again.','تعذّر إنشاء الحساب. حاول مرة أخرى.')
+_add('reset_member_password','Set a new password','تعيين كلمة مرور جديدة')
+_add('reset_member_done','Password updated for this account.','تم تحديث كلمة المرور لهذا الحساب.')
+
+# History list.
+_add('history_description','Every client you reviewed, newest first. Use the filters to narrow the list.','كل العملاء الذين راجعت ملفاتهم، الأحدث أولاً. استخدم عوامل التصفية لتضييق القائمة.')
+_add('history_attempts','Attempts','عدد المحاولات')
+_add('history_last_attempt','Last attempt','آخر محاولة')
+_add('history_first_attempt','First attempt','أول محاولة')
+_add('history_last_score','Last score','آخر درجة')
+_add('history_filter_country','Country','الدولة')
+_add('history_filter_dates','Attempt dates','تواريخ المحاولات')
+_add('history_filter_score','Last score range','نطاق آخر درجة')
+_add('history_filter_repeat','Only clients with more than one attempt','العملاء الذين لديهم أكثر من محاولة فقط')
+_add('history_count','{shown} of {total} clients','{shown} من {total} عميل')
+_add('history_clear_filters','Clear filters','مسح عوامل التصفية')
+_add('filter','More filters','عوامل تصفية إضافية')
+_add('super_admin_required','Only a super administrator can do this.','لا يمكن تنفيذ هذا إلا بواسطة المسؤول الأعلى.')
+_add('run_review','Review','مراجعة')
+_add('ocr_pages_read','Scanned pages read: {count} · {seconds} s','الصفحات الممسوحة المقروءة: {count} · {seconds} ث')
+_add('review_held','The review finished, but the account service could not be reached to confirm access. Your result is kept.','اكتملت المراجعة، لكن تعذّر الوصول إلى خدمة الحسابات لتأكيد الصلاحية. تم حفظ النتيجة.')
+_add('show_held_review','Show report','عرض التقرير')
+
+# Downloaded review: checklist and corrections.
+for _key,_en,_ar in (
+    ('pdf_review_title','Visa file review','مراجعة ملف التأشيرة'),
+    ('pdf_documents','Documents','المستندات'),('pdf_checks','Checks','الفحوصات'),
+    ('pdf_reviewed','Reviewed','تمت المراجعة'),('pdf_not_read','Not reviewed','لم تتم مراجعته'),('pdf_missing','Not in the file','غير موجود في الملف'),
+    ('pdf_ok','No mistake found','لا يوجد خطأ'),('pdf_fix','Needs correction','يحتاج إلى تصحيح'),
+    ('pdf_verify','Check by hand','راجعه يدويًا'),('pdf_not_checked','Could not be checked','تعذر فحصه'),
+    ('pdf_check_names','Names','الأسماء'),('pdf_check_passport_number','Passport number','رقم جواز السفر'),
+    ('pdf_check_birth_date','Date of birth','تاريخ الميلاد'),('pdf_check_national_id','National ID number','الرقم القومي'),
+    ('pdf_check_passport_dates','Passport issue and expiry dates','تاريخا إصدار وانتهاء جواز السفر'),
+    ('pdf_check_insurance','Insurance dates','تواريخ التأمين'),('pdf_check_leave','Approved leave','الإجازة المعتمدة'),
+    ('pdf_check_trip_dates','Trip dates','تواريخ السفر'),('pdf_check_hotel','Hotel','الفندق'),
+    ('pdf_check_destination','Destination','الوجهة'),('pdf_check_employment','Work details','بيانات العمل'),
+):_add(_key,_en,_ar)

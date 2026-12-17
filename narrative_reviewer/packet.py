@@ -23,6 +23,11 @@ def _bilingual_lines(raw):
     return list({line['text']:line for line in lines}.values())
 
 
+def _lighter_scan(raw):
+    from gemini_extraction.payload import lighter_scan
+    return lighter_scan(raw)
+
+
 def _read_pages(name, raw, category, ocr):
     pages = []
     if name.lower().endswith('.pdf'):
@@ -119,6 +124,9 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
             categories=sorted(roles.get(digest,{category}) | (detected & REFERENCE_CATEGORIES))
             converted=(converted_sources or {}).get(digest)
             visual_allowed=bool(set(categories)&{'bank_statement','supporting'}) and not bool(set(categories)&{'passport','visa_form','hotel','flight','insurance','employment','cover_letter','travel_plan'})
+            if visual_scans and visual_allowed and name.lower().endswith('.pdf'):
+                try:raw=_lighter_scan(raw);digest=sha256(raw).hexdigest()
+                except Exception:pass  # A damaged PDF is reported by the normal reading below.
             fits=attached_bytes+len(raw)<=VISUAL_BUDGET
             def read_source():
                 if converted and converted['text'] and not converted['has_images']:
@@ -130,7 +138,9 @@ def build_packet(uploaded, data=None, country='unknown', language='en', original
                         text=text[end:].lstrip('\n')
                     return len(parts),parts
                 # Scans that will be attached as PDFs skip local OCR; native PDF text is still read.
-                return _read_pages(name,raw,category,ocr and not (visual_scans and visual_allowed and fits))
+                # Other scans were already read by Gemini; only a scanned letter or plan, or a scan too large to attach, is worth minutes of local OCR.
+                return _read_pages(name,raw,category,ocr and (not visual_scans or
+                    (visual_allowed and not fits) or bool(set(categories)&{'cover_letter','travel_plan'})))
             extracted=bool(set(categories)&REFERENCE_CATEGORIES) and not ('supporting' in categories and not set(categories)&{'passport','visa_form','hotel','flight','insurance','employment'})
             mode='extracted_fields' if extracted else 'full_text'
             if extracted:

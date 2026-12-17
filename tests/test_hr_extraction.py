@@ -96,8 +96,10 @@ def test_conflicting_employees_are_not_merged_into_a_single_false_match():
 
 
 @pytest.mark.parametrize(('start','end','status'),[
-    ('2030-06-10','2030-06-20','match'),
-    ('2030-06-11','2030-06-20','mismatch'),
+    ('2030-06-09','2030-06-21','match'),
+    ('2030-06-10','2030-06-21','mismatch'),
+    ('2030-06-09','2030-06-20','mismatch'),
+    ('2030-06-11','2030-06-21','mismatch'),
     ('2030-06-01','2030-06-19','mismatch'),
     ('2030-06-20','2030-06-01','unverified'),
     ('2030-06-31','2030-06-30','unverified'),
@@ -107,7 +109,7 @@ def test_leave_must_cover_trip_and_have_a_valid_range(start,end,status):
     row=checks(hr)['hr.leave_covers_trip']
     assert row['status']==status
     report=format_review_report({'checks':[row]})
-    if status=='mismatch':assert 'HR leave dates do not cover the full application travel period.' in report
+    if status=='mismatch':assert 'HR leave must start before the travel start date and end after the travel end date.' in report
 
 
 def test_cross_language_values_require_confirmation_instead_of_false_mismatch():

@@ -27,14 +27,11 @@ def render_financial(review,packet,lang):
             with st.container(border=True):
                 code='bank_large_credit_absolute' if flag['code']=='bank_large_credit' and flag.get('share') is None else flag['code']
                 st.text(t(code,lang,**values))
-                st.caption(t('bank_flag_explanation',lang))
                 with st.expander(t('review_sources',lang)):
                     source_quotes(flag['citations'],docs,lang)
     budget=review.get('trip_budget')
     if not budget:return
     st.subheader(t('review_trip_budget',lang))
-    st.caption(t('budget_estimate_note',lang))
-    st.caption(t('budget_payment_assumption',lang))
     if budget.get('total_low_eur') is not None:
         with st.container(horizontal=True):
             st.metric(t('budget_total_trip',lang),f"EUR {budget['total_low_eur']:,.0f}–{budget['total_high_eur']:,.0f}",border=True)

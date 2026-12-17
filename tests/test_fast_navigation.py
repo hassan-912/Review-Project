@@ -76,8 +76,18 @@ def test_status_from_a_replaced_token_cannot_restore_old_permissions():
     assert ui.session_state.watchdog_next_check==0
 
 
-def test_poll_failure_invalidates_authorization_snapshot_before_rerouting():
+def test_unreachable_account_server_keeps_the_session_and_retries():
     future=Future();future.set_exception(accounts.AccountError('auth_unavailable'))
+    ui=watchdog_ui()
+    ui.session_state.actor_snapshot=(time.monotonic(),'synthetic-token',ACTOR)
+    ui.session_state.watchdog_pending=('synthetic-token',time.monotonic(),future)
+    ui.run()
+    assert not ui.exception and ui.session_state.actor==ACTOR and ui.session_state.supabase_session
+    assert 'watchdog_pending' not in ui.session_state and ui.session_state.watchdog_next_check>time.monotonic()
+
+
+def test_poll_failure_invalidates_authorization_snapshot_before_rerouting():
+    future=Future();future.set_exception(accounts.AccountError('access_revoked'))
     ui=watchdog_ui()
     ui.session_state.actor_snapshot=(time.monotonic(),'synthetic-token',ACTOR)
     ui.session_state.watchdog_pending=('synthetic-token',time.monotonic(),future)

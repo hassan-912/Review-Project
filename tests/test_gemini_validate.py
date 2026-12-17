@@ -147,3 +147,13 @@ def test_local_text_that_is_contained_counts_as_agreement():
     assert checked.fields['city'].confidence == 'high' and checked.fields['guest_name'].confidence == 'high'
     differ = run(document('hotel_booking', {'guest_name': 'Omar Saleh'}), source(category='hotel', text='scan'), local)
     assert differ.fields['guest_name'].confidence == 'low'
+
+
+def test_a_name_word_dropped_by_the_model_is_restored_from_code_line_and_print():
+    reading = lambda value, quote: {'given_names': {'value': value, 'quote': quote}}
+    dropped = run(document('passport', reading('ALI', 'ALI MOHAMED HASSAN'), mrz_lines=mrz()), source(text='')).fields['given_names']
+    assert dropped.value == 'ALI MOHAMED' and dropped.confidence == 'high'
+    conflict = run(document('passport', reading('ALI SAMY', 'ALI SAMY HASSAN'), mrz_lines=mrz()), source(text='')).fields['given_names']
+    assert conflict.value == 'ALI SAMY' and conflict.confidence == 'low'
+    whole = run(document('passport', reading('ALI MOHAMED HASSAN', 'ALI MOHAMED HASSAN'), mrz_lines=mrz()), source(text='')).fields['given_names']
+    assert whole.value == 'ALI MOHAMED' and whole.confidence == 'high'

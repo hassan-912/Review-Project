@@ -17,8 +17,9 @@ class PassageCitation(StrictModel):
     @model_validator(mode='after')
     def valid_reference(self):
         if self.passage_id:
-            if self.document_id is not None or self.page is not None or self.quote is not None:
-                raise ValueError('Use a passage ID or a visual citation, not both')
+            # The passage ID is the one checked against the file; a second reference beside it is ignored,
+            # so one redundant field never costs the whole review.
+            self.document_id=self.page=self.quote=None
         elif not (self.document_id and self.page and self.quote):
             raise ValueError('Visual references require document, page and quote')
         return self
@@ -81,5 +82,20 @@ class DraftReview(StrictModel):
 def gemini_schema():
     """Send Gemini's supported JSON Schema subset; retain strict local validation."""
     from gemini_extraction.schema import to_gemini_schema
-    return to_gemini_schema(DraftReview)
+    # List/number bounds on nested lists make Google reject the request ("too many states").
+    # LIMITS tells the model about them; DraftReview still enforces every one locally.
+    def relax(node):
+        if isinstance(node,dict):
+            return {key:relax(value) for key,value in node.items()
+                    if key not in ('minItems','maxItems','minimum','maximum') or isinstance(value,(dict,list))}
+        return [relax(item) for item in node] if isinstance(node,list) else node
+    return relax(to_gemini_schema(DraftReview))
+
+
+LIMITS=(f'Output limits: at most {MAX_DRAFT_FINDINGS} findings; title 3-100 characters, explanation 10-450, '
+        'suggestion 5-250; 1-6 citations per finding; a visual quote 4-1200 characters; at most 6 limitations of '
+        '180 characters; at most 10 bank assessments, each with at most 6 salary months (4 citations each), 8 large '
+        'credit days (1-8 citations each) and 4 business sources; a budget proposal has 1-12 cities and at most 4 '
+        'date sources. List each document page once in coverage. Each citation uses either passage_id alone or '
+        'document_id, page and quote together.')
 

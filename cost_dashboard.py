@@ -46,7 +46,6 @@ def category_averages(files):
 @st.fragment
 def render_estimator(lang,fx):
     st.subheader(t('cost_calculator',lang))
-    st.caption(t('cost_calculator_note',lang))
     # Widget keys may be cleaned up when leaving this fragment's page. Keep
     # defaults in a non-widget state entry so remounting shows the same values
     # that the calculation uses, instead of new inputs with an old total.
@@ -65,7 +64,6 @@ def render_estimator(lang,fx):
     usd,egp=st.columns(2)
     usd.metric(t('cost_estimated_usd',lang),f"{cost['cost_usd']:.6f}",border=True)
     egp.metric(t('cost_estimated_egp',lang),f"{cost['cost_egp']:.4f}" if cost['cost_egp'] is not None else '—',border=True)
-    st.caption(t('cost_formula',lang,input=rates['input_rate'],output=rates['output_rate']))
     if fx.get('usd_egp'):
         st.caption(t('cost_fx_snapshot',lang,rate=f"{fx['usd_egp']:.4f}",date=fx.get('fx_date') or '—'))
     else:st.warning(t('cost_fx_unavailable',lang))
@@ -106,7 +104,6 @@ def render_cost_rows(rows,lang):
         st.metric(t('cost_total_egp',lang),f"{sum(float(row.get('cost_egp') or 0) for row in rows):.4f}",border=True)
     if unknown or missing_fx:
         st.warning(t('cost_unknown',lang,usage=unknown,fx=missing_fx))
-    st.caption(t('cost_rates_note',lang))
     allocations=file_rows(rows)
     files_by_review={}
     # One review can now have two ledger rows (extraction + review): group files by ledger row.
@@ -117,7 +114,6 @@ def render_cost_rows(rows,lang):
             for metric,key,digits in (('cost_avg_input','input_tokens',1),('cost_avg_output','billable_output_tokens',1),('cost_avg_egp','cost_egp',4)):
                 value=average(data,key)
                 st.metric(t(metric,lang),'—' if value is None else f'{value:.{digits}f}',border=True)
-    st.caption(t('cost_averages_note',lang))
     displayed=[];files=[];users={}
     for row in rows:
         user=row['username'] or row['user_id']
@@ -146,5 +142,5 @@ def render_cost_rows(rows,lang):
           for group in category_averages(allocations)])
     st.subheader(t('cost_by_user',lang));show([dict(user=user,**values) for user,values in users.items()])
     st.subheader(t('cost_actual',lang));show(displayed)
-    st.subheader(t('cost_files',lang));st.caption(t('cost_allocation_note',lang))
+    st.subheader(t('cost_files',lang))
     show(files)

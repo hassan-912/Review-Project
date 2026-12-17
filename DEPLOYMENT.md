@@ -1,32 +1,48 @@
 # MG Visa File Review
 
-## Gemini narrative review — 27 October 2026
+## Gemini document reading and review
 
 Apply `supabase/migrations/202610270001_gemini_review.sql` to the existing Supabase
-project. Add `GEMINI_API_KEY` from a billing-enabled Google project to server secrets,
-with `GEMINI_MODEL=gemini-3.8-flash` and optional
-`GEMINI_FALLBACK_MODEL=gemini-3.6-flash` (the default fallback). Optionally set a positive `USD_EGP_RATE`; otherwise
-a dated public exchange-rate feed is used. Configure hosted secrets separately.
+project. Configure `GEMINI_API_KEY` in server secrets separately for each deployment.
+For a billing-enabled project, set `GEMINI_BILLING_TIER=paid`. Free-tier uploads
+require `GEMINI_ALLOW_FREE_TIER=yes`. Google may retain and use free-tier content
+to improve its products.
 
-Letters, plans, bank statements and supporting documents are reviewed after local extraction. Passport,
-application, hotel, flight, HR and insurance use local fields/text; their PDFs are
-never sent to Gemini. Bank/supporting PDFs may be attached for visual fallback. Word, HTML and image uploads are normalized locally. The admin
+- `GEMINI_EXTRACTION_MODEL=gemini-3.5-flash-lite` reads uploaded documents.
+  Third-party sources estimate roughly 500 free requests per day. Confirm your
+  project's quota in Google AI Studio.
+- `GEMINI_REVIEW_MODEL=gemini-3.6-flash` handles letter checks, file consistency,
+  recommendations and drafts. Each review uses 2 requests. The app counts 20 free
+  requests per day for it; confirm your project's quota in Google AI Studio.
+- `GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite` takes over when the review model is
+  slow, overloaded or out of requests.
+- `gemini-3.1-flash-lite` reads documents only when 3.5 Flash-Lite is overloaded.
+- `GEMINI_FILES_PER_REQUEST=0` sends all digital documents and the passport in one
+  request, and scans in parts of about 1.5 MB.
+
+These default request limits apply per model across all staff. Daily limits reset
+at midnight Pacific time.
+
+| Model family | Requests per minute | Requests per day |
+|---|---|---|
+| Flash (review and fallback) | `GEMINI_RPM=5` | `GEMINI_RPD=20` |
+| Flash-Lite (document reading) | `GEMINI_LITE_RPM=10` | `GEMINI_LITE_RPD=500` |
+
+Set a positive `USD_EGP_RATE` to override the dated public exchange-rate feed.
+Word, HTML and image uploads are normalized locally. The admin
 cost section records actual per-request tokens and EGP costs, with clearly labelled
 per-file allocations. Read `docs/NARRATIVE_REVIEW.md` for scope, billing and validation.
 The dashboard includes averages per AI review/document, document-type averages,
 individual file estimates and an interactive EGP calculator even with no usage.
-Quota rejection before generation may switch once to 3.6 Flash. Other errors,
-reported usage and generated/invalid results never trigger an automatic repeat.
 
 These local changes do not deploy the hosted website or apply the database migration.
 
 ## Current factual review flow
 
 The website uses local Python/PDF/OCR parsers and deterministic key/value comparisons.
-Gemini now performs motivation-letter/travel-plan review from extracted reference facts;
-see `docs/NARRATIVE_REVIEW.md`. There is no AI extraction fallback for unsupported
-reference templates. Unsupported or uncertain
-readings cannot become confirmed applicant errors. Initial local OCR use can still take longer
+For Gemini-enabled reviews, Flash-Lite reads documents alongside the local parsers.
+Flash checks motivation letters and travel plans against extracted reference facts.
+Unsupported or uncertain readings cannot become confirmed applicant errors. Initial local OCR use can still take longer
 while loading its models; subsequent page interactions do not repeat review extraction.
 
 Tourism workspaces are available for all eight listed Schengen countries. Business,
@@ -213,3 +229,14 @@ Restoration validates Supabase credentials and reads live profile permissions.
 Logout removes the server ticket and clears the browser handle. Inactive tickets
 expire after eight hours. Server restarts/worker replacement require sign-in;
 multi-worker hosting needs sticky sessions or a shared session store.
+
+## Review speed and staying signed in (December 2026)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `GEMINI_EXTRACTION_BUDGET_S` | 150 | Longest a review waits for the Gemini reading. After that the local reading is used and the report says so. |
+| `GEMINI_REVIEW_BUDGET_S` | 240 | Time limit in seconds for the Gemini review. |
+| `GEMINI_MAX_STREAM_S` | 180 | Longest a single streamed Gemini reply may run. |
+| `SESSION_RESUME_KEY` | derived from `SUPABASE_SERVICE_ROLE_KEY` | Fernet key that seals the browser's saved login. Optional; changing it (or the service key) signs everyone out once. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
+
+Logins last 30 days from the last visit and survive server restarts. A slow or unreachable account server no longer signs anyone out; only a rejected token does.

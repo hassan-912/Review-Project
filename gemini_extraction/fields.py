@@ -21,7 +21,7 @@ KEY_MAP: dict[str, tuple[str, dict[str, str]]] = {
     'flight': ('flight_booking', {
         'traveller_name': 'passenger_name', 'origin_city': 'outbound_from', 'destination_city': 'outbound_to',
         'outbound_departure_date': 'outbound_date', 'outbound_departure_time': 'outbound_departure_time',
-        'outbound_arrival_time': 'outbound_arrival_time', 'return_departure_date': 'return_date',
+        'outbound_arrival_date': 'outbound_arrival_date', 'outbound_arrival_time': 'outbound_arrival_time', 'return_departure_date': 'return_date',
         'return_departure_time': 'return_departure_time'}),
     'hotel': ('hotel_booking', {
         'hotel_name': 'hotel_name', 'check_in_date': 'check_in', 'check_out_date': 'check_out',

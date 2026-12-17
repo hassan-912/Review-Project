@@ -90,16 +90,19 @@ def writing_recommendations(data, lang="en", source_texts=None):
             elif any(not day.date or not day.city or not day.activities for day in section.days):
                 edits.append(WritingRecommendation(action="add",reason=t("write_plan_activities",lang)))
             from validator import _parse_date
-            from validator import application_window
+            from validator import application_window,landing_date
             from datetime import timedelta
             start,end=application_window(data)
             dates={_parse_date(day.date) for day in section.days}
             dates.discard(None)
+            # An overnight flight: the plan may also cover the evening of departure.
+            left=_parse_date(data.flight.departure_date) if landing_date(data) else None
+            if left and start and left<start:dates.discard(left)
             if start and end and start<=end and section.days:
                 covered={day for day in dates if start<=day<=end}
                 if len(covered)!=(end-start).days+1 or any(day<start or day>end for day in dates):
                     edits.append(WritingRecommendation(action="verify",reason=t("write_plan_dates",lang)))
-            if section.start_date and start and _parse_date(section.start_date)!=start or section.end_date and end and _parse_date(section.end_date)!=end:
+            if section.start_date and start and _parse_date(section.start_date) not in (start,left or start) or section.end_date and end and _parse_date(section.end_date)!=end:
                 edits.append(WritingRecommendation(action="verify",reason=t("write_plan_dates",lang)))
             if start and end and 0<=(end-start).days<=366:
                 for day,time,kind in [(start,data.flight.arrival_time,'arrival'),(end,data.flight.return_departure_time,'departure')]:

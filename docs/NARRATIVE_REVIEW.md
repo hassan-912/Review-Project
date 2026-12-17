@@ -90,8 +90,8 @@ before enabling Gemini. It preserves customer review history and adds a separate
 metadata-only ledger. Do not rerun historical schema files on an existing database.
 
 Set server-only `GEMINI_API_KEY` from a billing-enabled Google project in `.env`
-or Streamlit secrets. The primary model is `gemini-3.8-flash`, with
-`gemini-3.6-flash` as the default `GEMINI_FALLBACK_MODEL`. Both have verified
+or Streamlit secrets. The review model is `gemini-3.6-flash`, with
+`gemini-3.5-flash-lite` as the default `GEMINI_FALLBACK_MODEL`. Both have verified
 standard pricing snapshots. `USD_EGP_RATE` is optional. If blank, a
 cached public EUR-based exchange feed supplies EGP/USD with its rate date. If the
 feed is unavailable the USD cost is retained and EGP is unknown, never zero.

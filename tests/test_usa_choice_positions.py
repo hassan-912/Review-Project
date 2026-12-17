@@ -70,7 +70,9 @@ _comparison_evidence(st.session_state.issue,st.session_state.result,'en')
     assert not ui.exception
     assert ui.get('column')[1].get('image')
     assert not ui.get('column')[1].text
-    assert any(c.value==t('usa_converted_text_evidence','en') for c in ui.get('column')[1].caption)
+    captions=[c.value for c in ui.get('column')[1].caption]
+    assert t('usa_converted_text_evidence','en') not in captions
+    assert any('client.txt' in value and f"{t('text_section','en')} {section}" in value for value in captions)
     assert not ui.session_state.result.get('reference_images_v1')
 
 

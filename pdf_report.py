@@ -1,10 +1,12 @@
 """Unicode reports generated entirely in memory; Arabic text uses HarfBuzz shaping."""
 from __future__ import annotations
+from io import BytesIO
 from pathlib import Path
 import re
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from i18n import t, issue_text, document_label
+from validator import is_issued_insurance_identity
 
 FONT_ROOT = Path(__file__).parent / "assets" / "fonts"
 
@@ -21,7 +23,10 @@ def _ltr(text):
     return str(text)
 
 
-def build_pdf_report(extraction, issues, score_result, biz_result=None, lang="en", client_name="", writing=None, budget=None, corrections_only=False) -> bytes:
+def build_pdf_report(extraction, issues, score_result, biz_result=None, lang="en", client_name="", writing=None, budget=None, corrections_only=False, images=None, checklist=None) -> bytes:
+    if corrections_only:
+        from corrections_pdf import build_corrections_pdf
+        return build_corrections_pdf(issues, lang, client_name, images, checklist)
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=18)
     for family in ("NotoSans", "NotoNaskhArabic"):
@@ -64,29 +69,6 @@ def build_pdf_report(extraction, issues, score_result, biz_result=None, lang="en
             row(value,size,fill=fill,color=color)
         else:
             row(f'{label}: {value}',size,fill=fill,color=color)
-
-    if corrections_only:
-        findings=[issue for issue in issues if issue.affects_score]
-        row(t('corrections_title',lang,count=len(findings)),18,True,(0,103,218))
-        if client_name:row(client_name,11)
-        if not findings:row(t('no_confirmed_mismatches',lang),11)
-        for issue in findings:
-            if pdf.will_page_break(70):pdf.add_page()
-            title,fix=issue_text(issue,lang)
-            row(document_label(issue.document_name.split(' (')[0],lang),14,True,(0,103,218))
-            if issue.field_name=='passport_upload':
-                row(t('passport_upload_missing',lang),11)
-                continue
-            for name in dict.fromkeys(location['source_file'] for location in issue.evidence if location.get('source_file')):
-                row(name,10,True)
-            row(title,11,True)
-            field_row(t('incorrect_value',lang),issue.found_value if issue.found_value is not None else t('missing_value',lang),
-                      fill=(251,233,231),color=(140,29,24))
-            pdf.ln(2)
-            label='gap_required_coverage' if issue.field_name=='hotel_coverage_gap' else 'correct_value'
-            field_row(t(label,lang),issue.expected_value,fill=(225,242,236),color=(11,74,62))
-            pdf.ln(5)
-        return bytes(pdf.output())
 
     row(t("pdf_title", lang), 20, True, (0,103,218))
     row(t("pdf_subtitle", lang), color=(80,96,122))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -65,6 +66,20 @@ class CheckedDocument:
     extras: dict = field(default_factory=dict)
 
 
+def misfiled(doc: CheckedDocument) -> bool:
+    """A supporting paper forced into the wrong type: a property contract is not a hotel booking and a school
+    certificate is not an HR letter. Their names and dates must not be compared as if they were."""
+    if doc.category != 'supporting':
+        return False
+    if doc.doc_type == 'hotel_booking':
+        return not {'check_in', 'check_out'} <= set(doc.fields)
+    if doc.doc_type == 'hr_letter':
+        return not {'job_title', 'monthly_salary', 'hire_date', 'leave_start', 'leave_end', 'leave_approved'} & set(doc.fields)
+    if doc.doc_type == 'commercial_register':  # e.g. a vehicle licence
+        return 'activity' not in doc.fields
+    return False
+
+
 def to_box(box) -> list[float] | None:
     """Gemini [ymin, xmin, ymax, xmax] on 0-1000 -> evidence [x0, y0, x1, y1] on 0-1."""
     if not box or len(box) != 4 or not all(isinstance(value, (int, float)) for value in box):
@@ -82,7 +97,8 @@ def _compact(text: str) -> str:
     return ''.join(char for char in text if char.isalnum())
 
 
-_DATE_TEXT = re.compile(r'\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\s\-]+[A-Za-z]+\.?[\s\-]+\d{4}')
+_DATE_TEXT = re.compile(r'(?<!\d)(?:\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}'
+                        r'|\d{1,2}[\s\-]+[A-Za-z]+\.?[\s\-]+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})(?!\d)', re.I)
 _NUMBER_TEXT = re.compile(r'\d+(?:[,.\u066b\u066c]\d+)*')
 
 
@@ -235,8 +251,21 @@ def _mrz(b: _Builder):
         else:
             b.flag(name, 'the visual page and the MRZ disagree')
     for name, key in (('surname', 'surname'), ('given_names', 'given_names')):
-        if b.normalized.get(name) and normalize('name', values[key]) == b.normalized[name]:
+        if not b.normalized.get(name):
+            continue
+        if normalize('name', values[key]) == b.normalized[name]:
             b.confirm(name, 'matches the MRZ')
+            continue
+        reading = b.readings[name]
+        words = lambda text: Counter(_tokens(_ascii(text or '')))
+        if not words(values[key]) - words(reading.quote) and not words(reading.value) - words(values['full_name']):
+            # Egyptian passports print one "Full Name" line. The code line and the printed name were both copied
+            # in full; only the value was cut short or kept the whole name.
+            reading.value = values[key]
+            b.normalized[name] = normalize('name', values[key])
+            b.confirm(name, 'completed from the MRZ and the printed name')
+        elif first.endswith('<'):  # a full code line may have been cut, so it proves nothing
+            b.flag(name, 'the name and the MRZ disagree')
 
 
 def _bank(b: _Builder):

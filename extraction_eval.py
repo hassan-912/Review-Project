@@ -31,6 +31,10 @@ def _ascii_digits(text: str) -> str:
 
 def _date(text: str) -> str | None:
     text = _ascii_digits(text).strip()
+    # "Wednesday 20 January 2027": a weekday is dropped only if it is the right one for the date.
+    if match := re.fullmatch(r'(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?[.,]?\s+(.+)', text, re.I):
+        found = _date(match.group(2))
+        return found if found and date.fromisoformat(found).strftime('%a').casefold() == match.group(1)[:3].casefold() else None
     if match := re.fullmatch(r'(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})', text):
         year, month, day = map(int, match.groups())
     elif match := re.fullmatch(r'(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})', text):
@@ -39,6 +43,12 @@ def _date(text: str) -> str | None:
     elif match := re.fullmatch(r'(\d{1,2})[\s-]+([A-Za-z]+)\.?[\s-]+(\d{4})', text):
         day, year = int(match.group(1)), int(match.group(3))
         month = _MONTHS.get(match.group(2).casefold())
+        if month is None:
+            return None
+    elif match := re.fullmatch(r'([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})', text, re.I):
+        # "January 20, 2027": the month is a word, so there is nothing to guess.
+        day, year = int(match.group(2)), int(match.group(3))
+        month = _MONTHS.get(match.group(1).casefold())
         if month is None:
             return None
     else:

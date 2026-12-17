@@ -1,4 +1,5 @@
 """Offline, source-linked DS-160 comparisons. No model or network fallbacks."""
+from dataclasses import replace
 from calendar import monthrange
 from collections import Counter
 from difflib import SequenceMatcher
@@ -17,8 +18,8 @@ from scorer import calculate_score
 from uploads import USA_CATEGORIES,validate_uploads
 from validator import Severity,ValidationIssue
 
-VERSION='usa-labelled-v9-booking-dates'
-NAMES={'ds160':'DS-160','passport':'Passport','hotel':'Hotel Reservation','client_form':'Client Form'}
+VERSION='usa-labelled-v12-people'
+NAMES={'ds160':'DS-160','passport':'Passport','hotel':'Hotel Reservation','client_form':'Client Form','invitation':'Invitation Letter'}
 
 # Exact labels only. In particular, passport BOOK number and a US CONTACT's
 # address are not the applicant's passport number or intended place of stay.
@@ -89,16 +90,38 @@ def _date(value):
     return None
 
 
+def _social_id(field,value):
+    from urllib.parse import parse_qs,urlsplit
+    hosts={'social_facebook':('facebook.com','fb.com'),'social_instagram':('instagram.com',),
+           'social_linkedin':('linkedin.com',),'social_twitter':('twitter.com','x.com')}
+    text=str(value).strip().casefold()
+    if re.fullmatch(r'@?[\w.-]+',text):return text.lstrip('@')
+    try:url=urlsplit(text if '://' in text else '//'+text.removeprefix('//'))
+    except ValueError:return None
+    host=re.sub(r'^(?:www|m|mobile)\.','',url.netloc)
+    if url.scheme not in ('','http','https') or host not in hosts.get(field,()):return None
+    path=url.path.strip('/')
+    if field=='social_facebook' and path=='profile.php':
+        ids=parse_qs(url.query).get('id',[])
+        return ids[0] if len(ids)==1 and ids[0].isdigit() else None
+    if field=='social_linkedin':
+        if not path.startswith('in/'):return None
+        path=path[3:]
+    if path in ('share','sharer','sharer.php','share.php','reel','stories','explore','watch','groups','intent','home','p'):return None
+    return path if re.fullmatch(r'[\w.-]+',path) else None
+
+
 def _canonical(field,value):
     if field.endswith(('_date','_date_of_birth')) or field in ('date_of_birth','passport_issue','passport_expiry'):
         parsed=_date(value)
         return parsed.isoformat() if parsed else None
     normalized=_normal(value)
     if not normalized or normalized in ('n a','unknown','not applicable','do not know','does not apply'):return None
+    if field.startswith('social_'):return _social_id(field,value)
     if field=='passport_number':return normalized.replace(' ','').upper()
     if field.endswith('full_name') or field in ('surname','given_names'):return tuple(sorted(normalized.split()))
     if field=='email':return str(value).strip().casefold()
-    if field=='phone':return re.sub(r'\D','',str(value))
+    if field in ('phone','employer_phone'):return re.sub(r'\D','',str(value))
     if field=='gender':return {'m':'male','f':'female','male':'male','female':'female','ذكر':'male','انثى':'female','أنثى':'female'}.get(normalized)
     if field in ('nationality','birth_country','spouse_nationality'):
         return {'egy':'egypt','egyptian':'egypt','مصري':'egypt','مصرى':'egypt','مصرية':'egypt','مصر':'egypt',
@@ -114,6 +137,7 @@ def _canonical(field,value):
     if field=='length_of_stay':
         match=re.fullmatch(r'(\d{1,3}) (day|week|month)s?(?: s)?',normalized)
         return (('months',int(match[1])) if match[2]=='month' else ('days',int(match[1])*(7 if match[2]=='week' else 1))) if match else None
+    if field=='native_name':return tuple(sorted(re.sub('ه(?= |$)','ة',word) for word in normalized.split()))
     if field=='stay_zip':return normalized[:5] if re.fullmatch(r'\d{5}(?: \d{4})?',normalized) else normalized
     if field=='hotel_address':
         words={'st':'street','ave':'avenue','rd':'road','blvd':'boulevard','dr':'drive','ln':'lane','hwy':'highway'}
@@ -237,15 +261,34 @@ def extract_fields(category,name,raw,conversion=None):
             with pymupdf.open(stream=raw,filetype='pdf') as pdf:
                 image=pdf[0].get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False).tobytes('png')
         visual=read_fields([row for row in rows if row['page']==1],name,image,limitations)
-        if visual:fields=visual
-        if all(fields.get(k,{}).get('status')=='extracted' for k in
-               ('full_name','passport_number','date_of_birth','passport_issue','passport_expiry')):
-            limitations=[note for note in limitations if note!='Image OCR readings require verification against the original.']
+        if visual:
+            from usa_passport_visual import merge_identity
+            for key in ('passport_number','gender','nationality'):
+                if key in fields:merge_identity(visual,key,fields[key])
+            fields=visual
     if category=='passport' and any(fields.get(key,{}).get('status')!='extracted' for key in ('full_name','passport_number','date_of_birth','passport_expiry')):
         _passport_template(name,raw,fields,limitations)
+    if category=='passport':
+        core=('full_name','passport_number','date_of_birth','passport_issue','passport_expiry')
+        if any(row['method']=='local_ocr' for row in rows) and any(fields.get(k,{}).get('status')!='extracted' for k in core):
+            from usa_passport_visual import mrz_zone_fields
+            try:fields=mrz_zone_fields(rows,name,raw,fields)
+            except Exception:limitations.append('The passport code lines could not be re-read.')
+        if all(fields.get(k,{}).get('status')=='extracted' for k in core):
+            verified=set.intersection(*({s['page'] for s in fields[key]['sources']} for key in core))
+            def keep_warning(note):
+                if note=='Image OCR readings require verification against the original.':return 1 not in verified
+                match=re.fullmatch(r'Page (\d+): OCR readings require verification against the original\.',note)
+                if not match:return True
+                page=int(match[1])
+                if page in verified:return False
+                # A nearly blank reverse side can yield a couple of stray OCR marks.
+                text=[word for r in rows if r['page']==page if (word:=_normal(r['text']))]
+                return page==1 or len(text)>=3 or sum(map(len,text))>=10
+            limitations=[note for note in limitations if keep_warning(note)]
     if conversion and category=='client_form':
-        from usa_templates import client_text_fields
-        native=client_text_fields(conversion['text'],name)
+        from usa_templates import client_text_fields,arabic_client_fields
+        native=client_text_fields(conversion['text'],name) or arabic_client_fields(conversion['text'],name)
         if native:fields=native
     if name.lower().endswith('.pdf') and conversion is None and category in ('ds160','client_form','hotel'):
         from usa_templates import ds_fields,client_fields,booking_fields
@@ -257,7 +300,10 @@ def extract_fields(category,name,raw,conversion=None):
                 for source in entry['sources']:source['document']=category
     contact={key:value for key,value in fields.items() if category=='hotel' and key in ('hotel_address','hotel_phone','hotel_email')}
     if category=='hotel':fields={key:value for key,value in fields.items() if key in ('hotel_name','check_in_date','check_out_date')}
-    if not fields:limitations.append('No supported labelled fields were found. Supply a readable application/review printout or labelled client form.')
+    from usa_people import invitation_fields,is_invitation
+    if is_invitation(category,fields,rows):
+        category='invitation';fields=invitation_fields(rows,name)
+    elif not fields:limitations.append('No supported labelled fields were found. Supply a readable application/review printout or labelled client form.')
     text='\n'.join(row['text'] for row in rows)
     if category=='ds160' and not re.search(r'DS[ -]?160|Online Nonimmigrant Visa Application',text,re.I):
         limitations.append('The DS-160 document heading could not be verified.')
@@ -287,6 +333,12 @@ def _passport_template(name,raw,fields,limitations):
                 for source in row.get('sources',[])]
             if not evidence:continue
             previous=fields.get(target)
+            # The template's MRZ checks cannot verify these fields on their own.
+            if target in ('full_name','surname','given_names','gender','nationality'):continue
+            if target=='passport_number':
+                from usa_passport_visual import merge_identity
+                merge_identity(fields,target,dict(value=str(value),status='extracted',sources=evidence,alternatives=[str(value)]))
+                continue
             if previous and previous['status']=='extracted' and _same(target,previous['value'],str(value)) is not True:
                 fields[target]=dict(value=None,status='needs_verification',sources=previous['sources']+evidence,
                     alternatives=[previous['value'],str(value)])
@@ -302,7 +354,9 @@ def _aggregate(documents,category,field):
     good=bool(usable) and len(values)==1 and len(usable)==len(entries)
     tentative=[entry['value'] for entry in entries if entry.get('value') is not None]
     value=usable[0]['value'] if good else tentative[0] if tentative and len(set(tentative))==1 else None
-    return dict(value=value,status='extracted' if good else 'needs_verification',
+    # A passport name read twice from the code line, where only the small printed copy was blurred.
+    code_line=bool(entries) and all(str(entry.get('basis') or '').startswith('Printed name only approximately') for entry in entries)
+    return dict(value=value,status='extracted' if good else 'needs_verification',code_line=code_line,
         sources=[source for entry in entries for source in entry['sources']])
 
 
@@ -325,10 +379,12 @@ def _same(field,left,right):
         if bool(re.search('[\u0600-\u06ff]',str(left)))!=bool(re.search('[\u0600-\u06ff]',str(right))):return None
         if a!=b and any(len(word)==1 for word in a+b):return None
         if a!=b and len(a)!=len(b) and (Counter(a)<=Counter(b) or Counter(b)<=Counter(a)):return None
-    if field=='phone' and a!=b and (a.endswith(b) or b.endswith(a)):return None
+    if field in ('phone','employer_phone') and a!=b and (a.endswith(b) or b.endswith(a)):return None
     if field in ('occupation','employer_address','education_name') and a!=b:
         if field=='employer_address' or a in ('other','business','student') or b in ('other','business','student'):return None
         if SequenceMatcher(None,a,b).ratio()>.65:return None
+    # DS-160 cuts the organization name at 33 characters; the rest of the name cannot differ from it.
+    if field=='hotel_name' and len(str(left).strip())==33 and len(b)>len(a) and b.startswith(a):return True
     if field=='hotel_name' and a!=b and (a.startswith(b+' ') or b.startswith(a+' ')):return None
     if field=='birth_city' and a!=b and bool(re.search('[\u0600-\u06ff]',a))!=bool(re.search('[\u0600-\u06ff]',b)):return None
     if field=='stay_state' and a!=b and (len(a)==2 or len(b)==2):return None
@@ -343,12 +399,16 @@ def _same(field,left,right):
 
 def compare(documents):
     checks=[]
+    invited=any(doc['category']=='invitation' for doc in documents)
     def add(field,target,reference,required=False,target_category='ds160',reference_category='passport'):
         if not required and not (target['sources'] and reference['sources']):return
         status='needs_verification'
         if target['status']==reference['status']=='extracted':
             equal=_same(field,target['value'],reference['value'])
             if equal is not None:status='match' if equal else 'mismatch'
+        elif target['status']=='extracted' and reference.get('code_line') and field in ('full_name','surname','given_names') and reference['value']:
+            # A misread letter could not also appear in the separately typed DS-160. A difference stays unverified.
+            if _same(field,target['value'],reference['value']) is True:status='match'
         if required or target['sources'] or reference['sources']:
             check=dict(field=field,status=status,target_category=target_category,reference_category=reference_category,
                 found=target['value'],expected=reference['value'],sources=target['sources'],references=reference['sources'])
@@ -357,6 +417,7 @@ def compare(documents):
             if translation is not None:check['language_comparison']=translation
             checks.append(check)
     for category in USA_CATEGORIES:
+        if category=='hotel' and invited:continue  # staying with the person who invites
         if not any(doc['category']==category for doc in documents):
             checks.append(dict(field='document_coverage',status='needs_verification',target_category=category,
                 reference_category=category,found=None,expected='Readable '+NAMES[category],sources=[],references=[]))
@@ -375,7 +436,11 @@ def compare(documents):
         # Identity corrections always point to the passport. The client form
         # cannot supply an authoritative replacement when the passport is unreadable.
         if client['sources']:
-            add(field,client,passport,required=True,target_category='client_form')
+            native=_aggregate(documents,'ds160','native_name')
+            if field=='full_name' and native['sources'] and re.search('[\u0600-\u06ff]',str(client['value'])):
+                # The Arabic form is compared with the Arabic name typed on the DS-160.
+                add('native_name',native,client,reference_category='client_form')
+            else:add(field,client,passport,required=True,target_category='client_form')
     for field in ('length_of_stay','hotel_address','stay_city','stay_state','stay_zip',
                   'email','phone','marital_status','employer_name','occupation','national_id_number','birth_city','birth_country',
                   'employment_start_date','monthly_salary','employer_address','employer_phone','education_name','education_course',
@@ -392,10 +457,10 @@ def compare(documents):
     if not ds['sources']:
         ds=_aggregate(documents,'ds160','us_contact_organization')
         if ds['sources'] and _same('hotel_name',ds['value'],reference['value']) is not True:ds={**ds,'status':'needs_verification'}
-    add('hotel_name',ds,reference,required=True,reference_category='hotel')
-    if ds['sources'] and any(doc['fields'].get('us_contact_organization') for doc in documents if doc['category']=='ds160'):
+    if hotels or not invited:add('hotel_name',ds,reference,required=True,reference_category='hotel')
+    if checks and checks[-1]['field']=='hotel_name' and ds['sources'] and any(doc['fields'].get('us_contact_organization') for doc in documents if doc['category']=='ds160'):
         checks[-1]['note_key']='usa_hotel_contact_name'
-    contact_check=_hotel_contact_check(documents,first)
+    contact_check=None if invited else _hotel_contact_check(documents,first)
     if contact_check:
         # One contact-section correction replaces the weaker organization-name
         # advisory; neither the person's name nor personal email is a hotel fact.
@@ -423,12 +488,20 @@ def compare(documents):
             references=[c for c in checks if c['field']==check['field'] and c['target_category']=='client_form' and c['reference_category']=='passport']
             if any(c['status']=='mismatch' for c in references) and check['reference_category']=='client_form':
                 check['status']='needs_verification';check['reference_conflict']=True
-    _stay_checks(documents,checks,ordered)
+    if hotels or not invited:_stay_checks(documents,checks,ordered)
     hashes={doc['source_file']:doc['sha256'] for doc in documents}
     for check in checks:
         if {hashes.get(s['source_file']) for s in check['sources']} & {hashes.get(s['source_file']) for s in check['references']}:
             check['status']='needs_verification';check['duplicate_source']=True
-    return _group_passport_identity(documents,checks)
+    from usa_people import people_checks
+    checks+=people_checks(documents,_aggregate)  # these also compare two sections of the same DS-160
+    return _group_passport_identity(documents,_one_name_finding(checks))
+
+
+def _one_name_finding(checks):
+    """A wrong given name is one mistake: do not repeat it as a wrong full name."""
+    parts=any(c['field'] in ('surname','given_names') and c['status']=='mismatch' and c['target_category']=='ds160' for c in checks)
+    return [c for c in checks if not (parts and c['field']=='full_name' and c['target_category']=='ds160' and c['reference_category']=='passport')]
 
 
 def _hotel_contact_check(documents,hotels):
@@ -548,7 +621,9 @@ def _issues(checks):
         mismatch=check['status']=='mismatch';field=check['field'];reference=NAMES[check['reference_category']]
         en=f'{field_label(field,"en")}: compare with {reference}.'
         ar=f'{field_label(field,"ar")}: قارن بالمستند المرجعي {t("doc_"+check["reference_category"],"ar")}.'
-        if field=='us_contact_hotel':
+        if check.get('fix_en'):
+            en,ar=check['fix_en'],check['fix_ar']
+        elif field=='us_contact_hotel':
             en=t('usa_contact_hotel_workflow','en');ar=t('usa_contact_hotel_workflow','ar')
         elif check.get('identity_conflict'):
             en=t(check['note_key'],'en');ar=t(check['note_key'],'ar')
@@ -567,6 +642,13 @@ def _issues(checks):
             affects_score=mismatch,check_origin='local_workflow_rule' if field=='us_contact_hotel' else
                 'local_bilingual_comparison' if check.get('language_comparison') else 'local_text_comparison'))
     return issues
+
+
+def _score(issues,checks):
+    """Unread documents must not look like a clean file: the score never exceeds the share of checks completed."""
+    score=calculate_score(issues)
+    done=sum(check['status'] in ('match','mismatch') for check in checks)
+    return replace(score,score=min(score.score,round(100*done/len(checks),1) if checks else 0.0))
 
 
 def review_documents(uploaded_files,lang='en',progress=None,extraction_cache=None):
@@ -590,6 +672,14 @@ def review_documents(uploaded_files,lang='en',progress=None,extraction_cache=Non
             conversion=conversions.get(sha256(raw).hexdigest())
             report=cached_parse(extraction_cache,VERSION+':'+category,[(name,raw)],
                 lambda category=category,name=name,raw=raw,conversion=conversion:extract_fields(category,name,raw,conversion))
+            if category=='passport' and 'passport_number' not in report['fields']:
+                from usa_people import upright
+                try:turned=upright(name,raw)
+                except Exception:turned=None
+                if turned:
+                    # Evidence pictures must show the same upright page the values were read from.
+                    files[category]=[(other,turned if other==name else content) for other,content in files[category]]
+                    report=extract_fields(category,name,turned,conversion)
             documents.append(report)
     if progress:progress(2)
     checks=compare(documents);issues=_issues(checks)
@@ -597,7 +687,7 @@ def review_documents(uploaded_files,lang='en',progress=None,extraction_cache=Non
     provenance=dict(engine=VERSION,external_ai_requests=0,documents=documents,checks=checks)
     extraction=VisaDocumentExtraction(extraction_mode='local',review_provenance=provenance)
     if progress:progress(4)
-    return dict(extraction=extraction,issues=issues,score=calculate_score(issues),lang=lang,
+    return dict(extraction=extraction,issues=issues,score=_score(issues,checks),lang=lang,
         engine=VERSION,visa_program='usa',source_files=files,converted_sources=conversions,provenance=provenance,
         usa_documents=documents,usa_checks=checks,narrative_requested=False,
         incomplete=any(check['status']=='needs_verification' for check in checks) or any(doc['limitations'] for doc in documents))

@@ -56,8 +56,25 @@ def test_request_has_every_file_schema_and_extraction_model(paid):
     body = json.loads(request.content)
     assert request.url.path.endswith('/gemini-3.8-flash:streamGenerateContent') and request.headers['x-goog-api-key'] == 'test-key'
     assert sum('inlineData' in part for part in body['contents'][0]['parts']) == 2
-    assert 'documents' in body['generationConfig']['responseFormat']['text']['schema']['properties']
+    assert body['generationConfig']['thinkingConfig'] == {'thinkingLevel': 'LOW'}
+    assert body['generationConfig']['responseMimeType'] == 'application/json'
+    assert 'documents' in body['generationConfig']['responseJsonSchema']['properties']
     assert reply.documents[0].fields[0].value == 'A12345678'
+
+
+def test_extraction_thinking_is_independent_of_review(paid):
+    paid.update(GEMINI_EXTRACTION_THINKING_LEVEL=' medium ', GEMINI_REVIEW_THINKING_LEVEL='HIGH')
+    def handler(request):
+        config = json.loads(request.content)['generationConfig']
+        assert config['thinkingConfig'] == {'thinkingLevel': 'MEDIUM'}
+        return streamed(gemini_reply([PASSPORT]))
+    run(handler)
+
+
+def test_invalid_thinking_stops_before_sending_files(paid):
+    paid['GEMINI_EXTRACTION_THINKING_LEVEL'] = 'typo'
+    with pytest.raises(ValueError, match='GEMINI_EXTRACTION_THINKING_LEVEL'):
+        run(lambda request: pytest.fail('Unexpected Gemini request'))
 
 
 def test_reply_with_unknown_file_id_is_rejected(paid):

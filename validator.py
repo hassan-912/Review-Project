@@ -109,9 +109,16 @@ def _tokens(text: Optional[str]) -> set[str]:
 # Individual Rule Checks
 # ---------------------------------------------------------------------------
 
+TITLES={'MR','MRS','MS','MISS','MSTR','DR','ENG'}
+
+
 def _name_parts(value):
     value = unicodedata.normalize("NFC", value or "").upper()
-    return re.sub(r"[<,\-/]+", " ", value).split()
+    parts=re.sub(r"[<,\-/]+", " ", value).split()
+    # Tickets and letters print a title before or after the name; it is not part of it.
+    while len(parts)>2 and parts[0].rstrip('.') in TITLES:parts=parts[1:]
+    while len(parts)>2 and parts[-1].rstrip('.') in TITLES:parts=parts[:-1]
+    return parts
 
 
 def _names_match(name_a: Optional[str], name_b: Optional[str], given_names=None, surname=None, allow_short=True) -> bool:
@@ -207,15 +214,20 @@ def _check_passport_number_crosscheck(data: VisaDocumentExtraction) -> list[Vali
         ))
         return issues
 
+    from passport_template_extractor import normalize_identifier
     cross_check: dict[str, Optional[str]] = {
         "Visa Application Form": getattr(data.visa_form, "passport_number", None),
         "Travel Insurance (Insured Passport No.)": getattr(data.insurance, "insured_passport_number", None),
+        "Flight Reservation": getattr(data.flight, "passport_number", None),
     }
+    for index, hotel in enumerate(data.hotel, 1):
+        cross_check[f"Hotel Reservation ({index})"] = hotel.passport_number
 
     for doc_name, found in cross_check.items():
         if not found:
             continue
-        if found.strip().upper() != reference_num.strip().upper():
+        # Same normalization as the strict identity check, so both rules agree and dedupe.
+        if normalize_identifier(found) != normalize_identifier(reference_num):
             issues.append(ValidationIssue(message_key='validation.02',
                 document_name=doc_name,
                 field_name="passport_number",
@@ -258,7 +270,11 @@ def _check_dob_crosscheck(data: VisaDocumentExtraction) -> list[ValidationIssue]
     if not passport_dob or not form_dob:
         return issues  # Cannot compare
 
-    if passport_dob.strip() != form_dob.strip():
+    # Compare dates, not text: "1990-01-05" and "05/01/1990" are the same birth date.
+    # Only fall back to text when a value cannot be read as a date.
+    a, b = _parse_date(passport_dob.strip()), _parse_date(form_dob.strip())
+    same = a == b if a and b else passport_dob.strip().casefold() == form_dob.strip().casefold()
+    if not same:
         issues.append(ValidationIssue(message_key='validation.05',
             document_name="Visa Application Form",
             field_name="date_of_birth",
@@ -274,10 +290,30 @@ def _check_dob_crosscheck(data: VisaDocumentExtraction) -> list[ValidationIssue]
     return issues
 
 
+def landing_date(data):
+    """The printed day the outbound flight lands; None when unknown or impossible. Never calculated."""
+    leaves,lands=_parse_date(data.flight.departure_date),_parse_date(data.flight.arrival_date)
+    return lands if leaves and lands and 0<=(lands-leaves).days<=2 else None
+
+
+def travel_start(data):
+    """The day the client leaves home: the day before the trip window when the flight is overnight."""
+    return _parse_date(data.flight.departure_date) if landing_date(data) else trip_window(data)[0]
+
+
 def application_window(data):
     """The application is authoritative; flight fallback is explicitly incomplete evidence."""
-    return (_parse_date(data.visa_form.intended_arrival) or _parse_date(data.flight.departure_date),
+    return (_parse_date(data.visa_form.intended_arrival) or landing_date(data) or _parse_date(data.flight.departure_date),
             _parse_date(data.visa_form.intended_departure) or _parse_date(data.flight.return_date))
+
+
+def trip_window(data):
+    """The booked trip. Flight and hotel win over a form with other dates, so the form's mistake is reported once."""
+    start,end=application_window(data)
+    first,last=accommodation_window(data)
+    starts=[day for day in (landing_date(data) or _parse_date(data.flight.departure_date),first) if day]
+    ends=[day for day in (_parse_date(data.flight.return_date),last) if day]
+    return (start if not starts or start in starts else min(starts)),(end if not ends or end in ends else max(ends))
 
 
 def _check_date_alignment(data: VisaDocumentExtraction) -> list[ValidationIssue]:
@@ -295,24 +331,66 @@ def _check_date_alignment(data: VisaDocumentExtraction) -> list[ValidationIssue]
         if not _parse_date(value):
             flag("Visa Application Form",field,value,"A readable application travel date",
                  "Read the original application and supply the exact travel dates.")
-    records=[("Flight Reservation",data.flight.departure_date,data.flight.return_date),
-             ("Cover Letter",data.cover_letter_text.start_date,data.cover_letter_text.end_date),
-             ("Travel Itinerary",data.travel_plan.start_date,data.travel_plan.end_date)]
-    for doc,raw_start,raw_end in records:
+    # The flight and the hotel bookings are the date references: departure/return and
+    # first check-in/last check-out. The visa form, cover letter and itinerary must match
+    # them exactly. Without any flight or hotel dates, the visa form is the reference.
+    flight_start,flight_end=_parse_date(data.flight.departure_date),_parse_date(data.flight.return_date)
+    hotel_start,hotel_end=accommodation_window(data)
+    for field,raw in (("departure_date",data.flight.departure_date),("return_date",data.flight.return_date)):
+        if raw and not _parse_date(raw):
+            flag("Flight Reservation",field,raw,"A readable flight date","Read the original flight reservation and supply the exact date.")
+    if flight_start and flight_end and flight_start>=flight_end:
+        flag("Flight Reservation","departure_date / return_date",f"{flight_start} / {flight_end}","Departure before return",
+             "Correct reversed or identical travel dates.",True)
+    # The stay starts on the day the flight lands, which is the day after departure for an overnight flight.
+    left,landed=flight_start,landing_date(data)
+    flight_start=landed or flight_start
+    # The two references must agree with each other.
+    if flight_start and hotel_start and flight_start!=hotel_start:
+        if not landed and (hotel_start-left).days==1 and _parse_date(data.visa_form.intended_arrival)==hotel_start:
+            # Form and hotel both say the next day, as they should for an overnight flight, but no landing date was read.
+            issues.append(ValidationIssue(document_name="Hotel Reservation",field_name="check_in_date",found_value=str(hotel_start),
+                expected_value=str(flight_start),severity=Severity.HIGH,affects_score=False,message_key="dates.landing_unknown",
+                title_en="Check the day the flight lands",title_ar="تحقق من يوم وصول الرحلة",
+                recommended_fix=f"The flight leaves on {left} and the hotel starts on {hotel_start}. Check the landing date on the ticket: "
+                    f"if it lands on {hotel_start}, the dates are correct. If it lands on {left}, correct the hotel or the flight.",
+                fix_ar=f"الرحلة تغادر يوم {left} والفندق يبدأ يوم {hotel_start}. راجع تاريخ الوصول في التذكرة: "
+                    f"إذا كان الوصول يوم {hotel_start} فالتواريخ صحيحة، وإذا كان يوم {left} فصحح حجز الفندق أو الطيران."))
+        else:
+            day="landing" if landed else "departure"
+            flag("Hotel Reservation","check_in_date",str(hotel_start),str(flight_start),
+                 f"The first hotel check-in must be the flight {day} date ({flight_start}). Correct whichever booking is wrong.")
+    if flight_end and hotel_end and flight_end!=hotel_end:
+        flag("Hotel Reservation","check_out_date",str(hotel_end),str(flight_end),
+             f"The last hotel check-out must be the flight return date ({flight_end}). Correct whichever booking is wrong.")
+    reference_starts=[(doc,day) for doc,day in (("Flight Reservation",flight_start),("Hotel Reservation",hotel_start)) if day]
+    reference_ends=[(doc,day) for doc,day in (("Flight Reservation",flight_end),("Hotel Reservation",hotel_end)) if day]
+    records=[("Cover Letter","departure_date","return_date",data.cover_letter_text.start_date,data.cover_letter_text.end_date),
+             ("Travel Itinerary","departure_date","return_date",data.travel_plan.start_date,data.travel_plan.end_date)]
+    if reference_starts or reference_ends:
+        records.insert(0,("Visa Application Form","intended_arrival","intended_departure",
+                          data.visa_form.intended_arrival,data.visa_form.intended_departure))
+    reference_starts=reference_starts or ([("Visa Application Form",start)] if start else [])
+    reference_ends=reference_ends or ([("Visa Application Form",end)] if end else [])
+    for doc,start_field,end_field,raw_start,raw_end in records:
         a,b=_parse_date(raw_start),_parse_date(raw_end)
-        for field,raw,actual,expected in (("departure_date",raw_start,a,start),("return_date",raw_end,b,end)):
-            if raw and not actual or actual and expected and actual!=expected:
-                flag(doc,field,raw,str(expected),"Match the application travel dates exactly; no three-day tolerance.")
-        if a and b and a>=b:
+        for field,raw,actual,references in ((start_field,raw_start,a,reference_starts),(end_field,raw_end,b,reference_ends)):
+            # The form's own unreadable dates are reported above; do not report them twice.
+            if raw and not actual and doc!="Visa Application Form":
+                flag(doc,field,raw,"A readable travel date","Read the original document and supply the exact travel date.")
+            # One finding per discrepancy. If flight and hotel disagree, matching either
+            # one is not flagged here: that conflict is already reported above.
+            # A letter or plan may also start on the evening the client leaves home.
+            elif (actual and references and all(actual!=day for _,day in references)
+                  and not (landed and actual==left and field==start_field and doc!="Visa Application Form")):
+                expected=" / ".join(sorted({str(day) for _,day in references}))
+                named=", ".join(f"{ref} {day}" for ref,day in references)
+                flag(doc,field,raw,expected,f"Match the booked travel dates exactly ({named}); no tolerance.")
+        if a and b and a>=b and doc!="Visa Application Form":
             flag(doc,"departure_date / return_date",f"{a} / {b}","Departure before return",
                  "Correct reversed or identical travel dates.",True)
+    start,end=trip_window(data)
     if start and end:
-        a,b=accommodation_window(data)
-        if a and a!=start:
-            flag("Hotel Reservation","check_in_date",str(a),str(start),"First check-in must match application arrival.")
-        if b and b!=end:
-            flag("Hotel Reservation","check_out_date",str(b),str(end),"Last check-out must match application departure.")
-        # Hotel checks compare the first check-in and last check-out above.
         # Accommodation coverage, internal gaps and per-stay order are not review rules.
         ins_start,ins_end=_parse_date(data.insurance.valid_from),_parse_date(data.insurance.valid_until)
         if ins_start and ins_start>start:
@@ -325,6 +403,7 @@ def _check_date_alignment(data: VisaDocumentExtraction) -> list[ValidationIssue]
         if plan.present:
             days={_parse_date(day.date) for day in plan.days}
             days.discard(None)
+            if landed and left<start:days.discard(left)
             expected_days=(end-start).days+1
             inside={day for day in days if start<=day<=end}
             if len(inside)!=expected_days or len(days)!=len(inside):
@@ -369,59 +448,59 @@ def _check_insurance_coverage(data: VisaDocumentExtraction) -> list[ValidationIs
     return issues
 
 
+def first_hotel(data):
+    """The main booking is the hotel with the earliest check-in (the first listed if undated)."""
+    if not data.hotel:
+        return None
+    dated=[(day,index) for index,hotel in enumerate(data.hotel) if (day:=_parse_date(hotel.check_in_date))]
+    return data.hotel[min(dated)[1]] if dated else data.hotel[0]
+
+
+def hotel_country(hotel):
+    """Country of a hotel from its city (or a printed country part); None when unknown."""
+    return place_country(hotel.city) if hotel and hotel.city else None
+
+
+def place_country(text):
+    """Country of a printed city or country name; None when unknown."""
+    parts=[part.strip() for part in re.split(r'[,/|\n]', text) if part.strip()]
+    for part in [text.strip()]+parts:
+        if country:=_SCHENGEN_CITIES.get(part.casefold()):
+            return country
+    for part in parts:
+        key=country_key(part)
+        if key in {country_key(country) for country in _SCHENGEN_CITIES.values()}:
+            return next(country for country in _SCHENGEN_CITIES.values() if country_key(country)==key)
+    return None
+
+
 def _check_schengen_destination_rule(data: VisaDocumentExtraction) -> list[ValidationIssue]:
     """
-    Rule: Visa must be applied at the consulate of the country with the most
-    overnight stays. Flag if main destination is ambiguous or not declared.
+    Rule: the visa form's main destination must be the country of the main hotel
+    booking, which is the first hotel (earliest check-in) when there are several.
     """
     issues: list[ValidationIssue] = []
-
-    if not data.main_schengen_destination:
+    hotel = first_hotel(data)
+    actual = hotel_country(hotel)
+    if not actual:
         issues.append(ValidationIssue(message_key='validation.09',
-            document_name="Travel Plan / Itinerary",
+            document_name="Hotel Reservation",
             field_name="main_schengen_destination",
-            found_value=None,
-            expected_value="A clearly identified main Schengen country",
+            found_value=hotel.city if hotel else None,
+            expected_value="A first hotel booking in a recognised Schengen city",
             severity=Severity.MEDIUM,
             recommended_fix=(
-                "Main Schengen destination country could not be identified. "
-                "The itinerary should clearly show which Schengen country gets the most overnight stays. "
-                "Specify a night-by-night breakdown in the travel plan."
+                "The main destination could not be determined from the first hotel booking. "
+                "Make sure the first hotel reservation clearly shows the hotel's city."
             ),
         ))
-
-    if data.total_nights_per_country and data.main_schengen_destination:
-        nights = data.total_nights_per_country
-        if nights:
-            winners = [country for country, count in nights.items() if count == max(nights.values())]
-            # Equal nights do not establish one winning country by dictionary order.
-            actual_main = winners[0] if len(winners) == 1 else None
-            declared = data.main_schengen_destination.strip().lower()
-            if actual_main and country_key(actual_main) != country_key(declared):
-                issues.append(ValidationIssue(message_key='validation.10',
-                    document_name="Travel Plan / Itinerary",
-                    field_name="main_schengen_destination",
-                    found_value=data.main_schengen_destination,
-                    expected_value=actual_main,
-                    severity=Severity.HIGH,
-                    recommended_fix=(
-                        f"Declared main destination is '{data.main_schengen_destination}', "
-                        f"but itinerary shows more nights in '{actual_main}'. "
-                        "Apply at the consulate of the country with the most overnight stays."
-                    ),
-                ))
-
-    winners = []
-    if data.total_nights_per_country:
-        largest = max(data.total_nights_per_country.values())
-        winners = [country for country, count in data.total_nights_per_country.items() if count == largest]
-    actual = winners[0] if len(winners) == 1 else data.main_schengen_destination if not winners else None
+        return issues
     declared = data.visa_form.destination_country
-    if actual and declared and country_key(actual) != country_key(declared):
+    if declared and country_key(actual) != country_key(declared):
         issues.append(ValidationIssue(document_name='Visa Application Form', field_name='destination_country',
             found_value=declared, expected_value=actual, severity=Severity.HIGH,
-            message_key='context.destination_country', title_en='Main destination conflicts with the trip',
-            recommended_fix=f"Correct the application's main destination to {actual}, consistent with the actual itinerary and accommodation. First entry is a separate field."))
+            message_key='context.destination_country', title_en='Main destination conflicts with the first hotel',
+            recommended_fix=f"Correct the application's main destination to {actual}, the country of the first hotel booking ({hotel.city}). First entry is a separate field."))
     return issues
 
 
@@ -432,7 +511,9 @@ def _check_passport_expiry(data: VisaDocumentExtraction) -> list[ValidationIssue
     issues: list[ValidationIssue] = []
 
     expiry = _parse_date(data.passport.passport_expiry)
-    flight_ret = _parse_date(data.flight.return_date)
+    # Same authority as every other date rule: the application's departure,
+    # falling back to the flight return only when the form date is unreadable.
+    flight_ret = application_window(data)[1]
 
     if not expiry:
         issues.append(ValidationIssue(message_key='validation.11',
@@ -522,13 +603,15 @@ def _check_employment_leave_dates(data: VisaDocumentExtraction) -> list[Validati
     records=[("Visa Application Form",_parse_date(data.visa_form.intended_arrival),_parse_date(data.visa_form.intended_departure)),
              ("Flight Reservation",_parse_date(data.flight.departure_date),_parse_date(data.flight.return_date)),
              ("Hotel Reservation",first,last)]
+    # Leave must start strictly before travel starts and end strictly after it ends.
+    # Travelling on the leave start/end day itself does not pass. Same rule as hr.leave_covers_trip.
     for doc,start,end in records:
-        if start and not a<=start<=min(a+timedelta(days=1),b):
-            flag(doc,"approved_leave_start vs flight departure",str(start),f"{a} / {min(a+timedelta(days=1),b)}",
-                 "Travel must start on the HR leave start date or the following day, never before leave begins.",start<a or start>b)
-        if end and not max(a,b-timedelta(days=1))<=end<=b:
-            flag(doc,"approved_leave_end vs flight return",str(end),f"{max(a,b-timedelta(days=1))} / {b}",
-                 "Travel must end on the HR leave end date or the previous day, never after leave ends.",end>b or end<a)
+        if start and not start>a:
+            flag(doc,"approved_leave_start vs flight departure",str(start),f"After {a}",
+                 "HR leave must start before the travel start date. Travel cannot start on the first leave day or earlier.",start<a)
+        if end and not end<b:
+            flag(doc,"approved_leave_end vs flight return",str(end),f"Before {b}",
+                 "HR leave must end after the travel end date. Travel cannot end on the last leave day or later.",end>b)
     for index,hotel in enumerate(data.hotel,1):
         start,end=_parse_date(hotel.check_in_date),_parse_date(hotel.check_out_date)
         if start and start<a or end and end>b:
@@ -568,7 +651,9 @@ def _check_employment_consistency(data: VisaDocumentExtraction) -> list[Validati
 
     # --- Cross-check employer name against commercial registry / tax card ---
     biz_company = data.business.company_name
-    if emp.employer_name and biz_company:
+    same_as_form=data.visa_form.employer_name and emp.employer_name and next(iter(_tokens(emp.employer_name)&_tokens(data.visa_form.employer_name)-{'company','the','llc','for','and','of'}),None)
+    # Someone employed where their form says they work need not own the company on a register.
+    if emp.employer_name and biz_company and not same_as_form:
         emp_tokens = _tokens(emp.employer_name)
         biz_tokens = _tokens(biz_company)
         # If no common meaningful tokens, flag a potential mismatch
@@ -771,6 +856,30 @@ def _check_schengen_city_validity(data: VisaDocumentExtraction) -> list[Validati
     return issues
 
 
+ISSUED_PAPER_FIELDS=('applicant_name','full_name','passport_number')
+
+
+def is_issued_insurance_identity(issue):
+    return issue.document_name.startswith('Travel Insurance') and issue.field_name in ISSUED_PAPER_FIELDS
+
+
+def _issued_insurance(issues):
+    """The policy is downloaded from the insurer, so staff cannot edit its name or passport number.
+
+    A shortened name is accepted. A different person or number is still shown, as a possible wrong policy."""
+    kept=[]
+    for issue in issues:
+        if is_issued_insurance_identity(issue):
+            if issue.message_key=='identity.name_format':continue
+            if issue.message_key in ('identity.mismatch','validation.02'):
+                issue.title_en='The policy may belong to another person or passport'
+                issue.title_ar='قد تكون الوثيقة لشخص أو جواز سفر آخر'
+                issue.recommended_fix='This paper is issued by the insurer and cannot be edited. Check that the right policy was uploaded; if it was, ask the insurer for a new one.'
+                issue.fix_ar='هذه الوثيقة صادرة من شركة التأمين ولا يمكن تعديلها. تأكد من رفع الوثيقة الصحيحة، وإذا كانت صحيحة فاطلب من الشركة إصدار وثيقة جديدة.'
+        kept.append(issue)
+    return kept
+
+
 # ---------------------------------------------------------------------------
 # Main Validation Entry Point
 # ---------------------------------------------------------------------------
@@ -821,6 +930,8 @@ def run_validation(data: VisaDocumentExtraction) -> list[ValidationIssue]:
         else:
             deduped[("rule",len(deduped))]=issue
     all_issues=list(deduped.values())
+
+    all_issues=_issued_insurance(all_issues)
 
     # Sort: CRITICAL → HIGH → MEDIUM → LOW
     severity_order = {

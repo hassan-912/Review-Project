@@ -174,16 +174,13 @@ def test_gemini_uses_only_text_and_tracks_all_chargeable_usage(monkeypatch,packe
     assert usage[0]['billable_output_tokens']==150 and usage[0]['cached_input_tokens']==200
 
 
-@pytest.mark.parametrize('failure',['truncated','invalid_json','bad_citation','http_error','blocked'])
+@pytest.mark.parametrize('failure',['truncated','invalid_json','http_error','blocked'])
 def test_usage_is_recorded_even_when_review_is_rejected(monkeypatch,packet,failure):
     import narrative_reviewer.client as module
     monkeypatch.setattr(module,'setting',lambda key:'test-key')
     payload=response_payload(packet);status=200
     if failure=='truncated':payload['candidates'][0]['finishReason']='MAX_TOKENS'
     elif failure=='invalid_json':payload['candidates'][0]['content']['parts'][0]['text']='bad'
-    elif failure=='bad_citation':
-        value=draft(packet);value['findings'][0]['citations']=[{'passage_id':'d99:p1:s1'}]
-        payload['candidates'][0]['content']['parts'][0]['text']=json.dumps(value)
     elif failure=='blocked':payload['candidates']=[]
     else:status=429
     calls=[];usage=[]
@@ -192,14 +189,16 @@ def test_usage_is_recorded_even_when_review_is_rejected(monkeypatch,packet,failu
     assert len(calls)==1 and usage[0]['input_tokens']==1000
 
 
-def test_transport_failure_has_no_retry_or_secret_in_error(monkeypatch,packet):
+def test_a_slow_model_gives_way_to_the_backup_without_leaking_the_key(monkeypatch,packet):
     import narrative_reviewer.client as module
     monkeypatch.setattr(module,'setting',lambda key:'test-key')
+    monkeypatch.setattr(module,'configured_models',lambda:('gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite'))
     calls=[]
     def handler(request):
         calls.append(request);raise httpx.ReadTimeout('private error test-key',request=request)
     with pytest.raises(ValueError) as error:review_gemini(packet,Mock(),httpx.MockTransport(handler))
-    assert len(calls)==1 and 'test-key' not in str(error.value)
+    assert [str(call.url).split('/')[-1].split(':')[0] for call in calls]==['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite']
+    assert 'test-key' not in str(error.value)
 
 
 @pytest.mark.parametrize('lang',['en','ar'])
@@ -238,7 +237,11 @@ def test_provider_schema_omits_unsupported_keywords_but_local_validation_keeps_l
     sent=json.dumps(gemini_schema())
     for keyword in ('minLength','maxLength','pattern'):
         assert keyword in raw and keyword not in sent
-    assert 'required' in sent and 'enum' in sent and 'maxItems' in sent
+    assert 'required' in sent and 'enum' in sent
+    # Google rejects this template with nested list/number bounds; they stay enforced locally.
+    for keyword in ('minItems','maxItems','minimum','maximum'):
+        assert f'"{keyword}"' not in sent
+    assert 'maxItems' in raw
 
 
 def test_pdf_fallback_is_allowed_for_scanned_supporting_only_and_remains_unverified(monkeypatch):
@@ -284,3 +287,28 @@ def test_translation_error_requires_both_arabic_original_and_english_evidence():
 def test_english_family_translation_without_arabic_original_is_incomplete():
     value=build_packet({'supporting':[('family.pdf',pdf('English translation of the family registry. Father of applicant.'))]},ocr=False)
     assert any('Arabic original' in note for note in value['limitations'])
+
+
+def test_a_second_reference_beside_a_passage_id_does_not_reject_the_review():
+    from narrative_reviewer.model_output import PassageCitation
+    citation=PassageCitation(passage_id='d1:p1:s1',document_id='d1',page=1,quote='some words')
+    assert (citation.passage_id,citation.document_id,citation.page,citation.quote)==('d1:p1:s1',None,None,None)
+    with pytest.raises(ValueError):PassageCitation(page=1)
+
+
+def test_one_unproven_comment_is_dropped_and_the_rest_kept(packet):
+    from narrative_reviewer.sources import source_context,without_unproven
+    good={'title':'kept','citations':[{'passage_id':next(iter(source_context(packet)[1]))}]}
+    bad={'title':'dropped','citations':[{'passage_id':None,'document_id':'d99','page':1,'quote':'invented'}]}
+    kept,dropped=without_unproven(packet,{'findings':[good,bad],'salary_reference':{'source':bad['citations'][0]}})
+    assert kept=={'findings':[good],'salary_reference':None} and dropped==2
+
+
+def test_a_comment_with_an_invented_source_is_never_shown(monkeypatch,packet):
+    import narrative_reviewer.client as module
+    monkeypatch.setattr(module,'setting',lambda key:'test-key')
+    value=draft(packet);before=len(value['findings']);value['findings'][0]['citations']=[{'passage_id':'d99:p1:s1'}]
+    payload=response_payload(packet);payload['candidates'][0]['content']['parts'][0]['text']=json.dumps(value)
+    review=review_gemini(packet,Mock(),httpx.MockTransport(lambda request:httpx.Response(200,json=payload)))
+    assert len(review['findings'])==before-1 and review['status']=='incomplete'
+    assert any('left out' in note for note in review['limitations'])

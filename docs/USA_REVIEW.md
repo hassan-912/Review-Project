@@ -23,6 +23,19 @@ There is no additional database migration or dependency to install.
 - Passport: explicit labelled text and the existing inspected Egyptian passport
   layout/MRZ reader. Unsupported images/OCR-only readings require verification;
   passport dates/centuries are never inferred from the application.
+- Small scanned passports: the two code lines are re-read enlarged. Number, birth and
+  expiry dates are accepted only when every check digit passes. The issue date must be
+  exactly seven years before the verified expiry. The name line has no check digit, so it
+  must read identically twice and each word needs its own printed match. Fuzzy
+  matches remain provisional. Conflicting passport numbers retain both readings.
+  Sex and nationality need separate printed confirmation.
+- Arabic client form (Word): rows stored as "answer | question" are read for a fixed list
+  of whole questions. Only an explicit refusal question supplies a refusal answer.
+  Only valid calendar dates can establish day-first order.
+- Hilton confirmations print no year. It is worked out from a full date in the same booking
+  (cancellation deadline, else print date) and both printed weekdays must agree.
+  Conflicting or invalid cancellation dates leave the stay dates unread.
+- The USA score cannot exceed the share of checks that were completed.
 - Hotel: core booking checks use hotel name, check-in and check-out. Explicit labelled text is
   supported, along with the inspected Booking.com and Hotels.com layouts.
   Guest names, prices and cities are not hotel checks for USA. Separately, the
@@ -90,3 +103,11 @@ page layout. The source bytes and section must corroborate the quote before an
 image is rendered.
 
 Run `python -m pytest tests/test_usa_review.py tests/test_usa_templates.py -q`.
+
+## People, previous job and invitation letters (December 2026)
+
+- The person paying, when printed as a parent, must match that parent's name elsewhere in the DS-160.
+- A sibling listed in the U.S. must not carry the father's name; the client form's sibling name is the reference.
+- The previous employer's phone is compared with the client form. An Egyptian mobile with missing digits is reported even without one.
+- Invitation letters: the guest's birth date is read in the date order the letter itself uses, and unfilled `[placeholders]` are reported. No hotel is expected from an invited guest.
+- Sideways passport scans are turned using their machine-readable lines.

@@ -1,4 +1,5 @@
 """One quota-only fallback, with source isolation and durable model accounting."""
+import json
 from unittest.mock import Mock
 import httpx
 import pytest
@@ -14,12 +15,14 @@ from tests.test_gemini_usage import setup_service
 def model_settings(monkeypatch):
     monkeypatch.setattr(api,'setting',lambda key:'test-key')
     monkeypatch.setattr(api,'configured_models',lambda:('gemini-3.8-flash','gemini-3.6-flash'))
-    # The service reads the same review-model settings; the default review model is now gemini-4-hydrogen.
     models={'GEMINI_REVIEW_MODEL':'gemini-3.8-flash','GEMINI_FALLBACK_MODEL':'gemini-3.6-flash'}
     monkeypatch.setattr(gemini_usage,'setting',lambda key,default='':models.get(key,default))
 
 
-def test_quota_switches_once_and_returns_actual_model(monkeypatch,packet):
+@pytest.mark.parametrize('configured,expected', [('', 'LOW'), (' high ', 'HIGH')])
+def test_quota_switches_once_and_returns_actual_model(monkeypatch,packet,configured,expected):
+    values = {'GEMINI_REVIEW_THINKING_LEVEL': configured, 'GEMINI_EXTRACTION_THINKING_LEVEL': 'MEDIUM'}
+    monkeypatch.setattr(gemini_usage, 'setting', lambda key, default='': values.get(key, default))
     sent=[];usage=[];starts=[]
     def handler(request):
         sent.append(request)
@@ -28,15 +31,15 @@ def test_quota_switches_once_and_returns_actual_model(monkeypatch,packet):
     result=api.review_gemini(packet,usage.append,httpx.MockTransport(handler),before_model=lambda *args:starts.append(args))
     assert [request.url.path.split('/')[-1] for request in sent]==['gemini-3.8-flash:generateContent','gemini-3.6-flash:generateContent']
     assert sent[0].content==sent[1].content
+    assert json.loads(sent[0].content)['generationConfig']['thinkingConfig'] == {'thinkingLevel': expected}
     assert result['fallback_used'] and result['model']=='gemini-3.6-flash'
     assert result['models_attempted']==['gemini-3.8-flash','gemini-3.6-flash']
     assert len(usage)==1 and usage[0]['input_tokens']==1000
     assert starts==[('gemini-3.8-flash',0),('gemini-3.6-flash',1)]
 
 
-@pytest.mark.parametrize('status,expected_calls',[(400,1),(401,1),(402,1),(403,1),(404,1),(500,3),(503,3)])
+@pytest.mark.parametrize('status,expected_calls',[(400,1),(401,1),(402,1),(403,1),(404,1)])
 def test_other_failures_never_trigger_model_switch(status,expected_calls,packet,monkeypatch):
-    # Server errors with nothing generated are retried on the SAME model (Stage 1); never a model switch.
     import gemini_gate
     monkeypatch.setattr(gemini_gate.time,'sleep',lambda seconds:None)
     calls=[]
@@ -96,3 +99,15 @@ def test_access_revoked_before_fallback_prevents_second_http_call(monkeypatch,pa
     monkeypatch.setattr(service,'review_gemini',lambda p,sink,**kw:api.review_gemini(p,sink,httpx.MockTransport(handler),**kw))
     with pytest.raises(accounts.AccountError,match='access_revoked'):service.run_review(packet,object(),object(),'review')
     assert len(requests)==1 and save.call_args.args[-1]['status']=='failed'
+
+
+@pytest.mark.parametrize('status',[500,503])
+def test_an_overloaded_model_gives_way_to_the_fallback_at_once(status,packet,monkeypatch):
+    import gemini_gate
+    monkeypatch.setattr(gemini_gate.time,'sleep',lambda seconds:None)
+    calls=[]
+    def handler(request):
+        calls.append(request.url.path.split('/')[-1].split(':')[0])
+        return httpx.Response(status,json={'error':{}}) if len(calls)<2 else httpx.Response(200,json=response_payload(packet))
+    assert api.review_gemini(packet,Mock(),httpx.MockTransport(handler))['fallback_used']
+    assert calls==['gemini-3.8-flash','gemini-3.6-flash']

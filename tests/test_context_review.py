@@ -30,9 +30,30 @@ def test_actual_form_destination_is_compared_with_booked_country(complete_extrac
     assert any(i.field_name=='destination_country' and i.found_value=='Austria' and i.expected_value=='France' for i in issues)
 
 
-def test_equal_nights_do_not_pick_dictionary_first_country(complete_extraction):
-    d=complete_extraction;d.total_nights_per_country={'France':5,'Italy':5}
-    d.main_schengen_destination=d.visa_form.destination_country='Italy'
+def test_main_destination_is_the_first_hotel_not_the_most_nights(complete_extraction):
+    d=complete_extraction;d.total_nights_per_country={'France':3,'Italy':6}
+    d.hotel[0].check_out_date=d.hotel[1].check_in_date='2027-01-04'
+    d.visa_form.destination_country='France'
+    assert not _check_schengen_destination_rule(d)
+    d.visa_form.destination_country='Italy'
+    issues=_check_schengen_destination_rule(d)
+    assert [(i.field_name,i.found_value,i.expected_value) for i in issues]==[('destination_country','Italy','France')]
+
+
+def test_first_hotel_is_the_earliest_check_in_not_the_upload_order(complete_extraction):
+    d=complete_extraction;d.hotel.reverse()
+    d.visa_form.destination_country='France'
+    assert not _check_schengen_destination_rule(d)
+
+
+def test_unknown_first_hotel_city_cannot_establish_a_destination(complete_extraction):
+    d=complete_extraction;d.hotel[0].city='Unlisted Town'
+    issues=_check_schengen_destination_rule(d)
+    assert [(i.message_key,i.severity) for i in issues]==[('validation.09',Severity.MEDIUM)]
+
+
+def test_city_with_printed_country_is_recognised(complete_extraction):
+    d=complete_extraction;d.hotel[0].city='Paris, France'
     assert not _check_schengen_destination_rule(d)
 
 

@@ -79,6 +79,9 @@ class ExtractionReply(_Strict):
     documents: list[ExtractedDocument] = Field(default_factory=list)
     unreadable: list[Unreadable] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list, description='Filled locally, not by the model')
+    missed: list[str] = Field(default_factory=list, description='file_ids Gemini gave no reading for, filled locally')
+    lost: list[str] = Field(default_factory=list, description='file_ids never answered, filled locally')
+    timed_out: bool = Field(False, description='the time limit ended the reading before every file was answered')
     timings: list[dict] = Field(default_factory=list, description='Per-request timings, filled locally (no content)')
 
 
@@ -116,6 +119,9 @@ def to_gemini_schema(model: type[BaseModel], keep_descriptions: bool = False) ->
 
 def gemini_schema() -> dict:
     schema = to_gemini_schema(ModelReply, keep_descriptions=True)
+    # Without these, an empty reply is valid and Flash-Lite sometimes sends one.
+    schema['required'] = ['documents', 'unreadable']
+    schema['$defs']['ExtractedDocument']['required'] = ['file_id', 'pages', 'doc_type', 'fields']
     # Constrain field names in the request; the local validator still drops wrong-type names.
     schema['$defs']['FieldReading']['properties']['name']['enum'] = list(FIELD_NAMES)
     return schema

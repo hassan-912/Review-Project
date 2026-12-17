@@ -11,6 +11,8 @@ Each file is introduced as "File F<n> (upload slot: <slot>, <pages>)". The slot 
 document by what it actually is. One file may contain several documents (for example passport pages followed
 by an insurance policy): return one entry in documents per document, with its own pages.
 
+Some files arrive as the printed text of each page instead of the PDF; treat them the same way and leave box empty.
+
 CLASSIFICATION RULES — read the actual content, not the upload slot:
 - A motivation/cover letter is a personal letter addressed to the consulate explaining the trip purpose,
   funding and home ties. It is NOT a bank statement even if the user placed it in the bank slot.
@@ -28,6 +30,8 @@ Read every page. For each document return the fields listed for its doc_type bel
 Rules for every value:
 - Copy it exactly as printed, in its original script and digits (Arabic stays Arabic). Never translate,
   transliterate, correct spelling, complete a partial value, reformat, or infer from another document.
+- Names: copy every printed word, including a word that is printed twice (HUSSEIN HUSSEIN). Never shorten a name.
+  For a passport with one Full Name line, the MRZ shows which words are the surname and which are given names.
 - Dates: copy the printed date as shown (for example 21/11/2026, 21 NOV 2026 or ٢١/١١/٢٠٢٦). Do not reorder.
 - Amounts: copy digits, separators and currency as printed.
 - quote: the exact printed text that contains the value, short (a label and its value is ideal).
@@ -39,6 +43,8 @@ Rules for every value:
   outbound_from/outbound_to and return_from/return_to are the origin and final destination
   cities, NOT transit or layover stops. booking_reference is the main PNR/confirmation code,
   not a codeshare or marketing flight number.
+  outbound_arrival_date is the printed date of landing at the final destination. Leave it out when only a
+  marker such as "+1" is printed; never calculate it.
 - Bank statements: also return every transaction row in transactions, in printed order, with debit, credit
   and balance exactly as printed (leave a column null when it is empty for that row).
   period_start and period_end are the statement's declared coverage period, NOT the print date,
@@ -54,6 +60,11 @@ Rules for every value:
   letter's issue/print date or the hire_date as leave_start.
 - Motivation/cover letters: arrival and departure are the stated trip dates. Do NOT use the
   letter's writing date or signature date as arrival or departure.
+- Motivation letters and travel plans: hotel_name is the hotel named for the stay during THIS trip, exactly as
+  written there. Never the home address or a hotel where the applicant lives now, and never copied from a booking.
 - National ID numbers and passport numbers are different fields; never copy one into the other.
 
+Every file you were sent must appear at least once, in documents or in unreadable. Never return both lists empty.
+If a file is none of the document types above (a school or university certificate, a property contract, a vehicle licence, an invoice, a photo),
+list it in unreadable with the reason "unsupported document type". A school certificate is NOT an hr_letter.
 If a page cannot be read at all, list it in unreadable with a short reason. Do not summarise or comment."""

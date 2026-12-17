@@ -4,7 +4,9 @@ import re
 
 from document_sources import source_is_grounded
 
-APPOINTMENT_BUFFER_DAYS = 60
+APPOINTMENT_BUFFER_DAYS = 50
+# A trip up to this many days early is accepted without a finding.
+APPOINTMENT_TOLERANCE_DAYS = 5
 
 
 def ground_appointments(data, uploaded):
@@ -52,7 +54,7 @@ def appointment_issues(data):
                   for i, hotel in enumerate(data.hotel))
     for document, field, value in starts:
         start = _parse_date(value)
-        if start is None or start >= earliest:
+        if start is None or start >= earliest - timedelta(days=APPOINTMENT_TOLERANCE_DAYS):
             continue
         gap = (start - day).days
         reference = dict(source_file=appointment.source_file, page=appointment.page,
@@ -64,10 +66,10 @@ def appointment_issues(data):
             title_ar='بداية السفر قريبة جداً من موعد السفارة', reference_evidence=[reference],
             recommended_fix=f'You should pick a later travel date: {earliest:%d/%m/%Y} or later. '
                 f'This start is {gap} days after the appointment on {day:%d/%m/%Y}; '
-                f'our service requires at least {APPOINTMENT_BUFFER_DAYS} calendar days. '
+                f'our service plans for {APPOINTMENT_BUFFER_DAYS} calendar days and accepts up to {APPOINTMENT_TOLERANCE_DAYS} fewer. '
                 'Update the visa form, flight and hotel dates together. This is our planning rule, not an embassy guarantee.',
             fix_ar=f'يجب اختيار موعد سفر أبعد: {earliest:%d/%m/%Y} أو بعده. '
                 f'هذه البداية بعد الموعد بتاريخ {day:%d/%m/%Y} بمقدار {gap} يوماً؛ '
-                f'تشترط خدمتنا {APPOINTMENT_BUFFER_DAYS} يوماً تقويمياً على الأقل. '
+                f'تعتمد خدمتنا مدة {APPOINTMENT_BUFFER_DAYS} يوماً تقويمياً وتقبل نقصاً حتى {APPOINTMENT_TOLERANCE_DAYS} أيام. '
                 'حدّث تواريخ نموذج التأشيرة والطيران والفندق معاً. هذه قاعدة تخطيط لخدمتنا وليست ضماناً من السفارة.'))
     return issues

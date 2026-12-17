@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
+from i18n import t
 from streamlit.testing.v1 import AppTest
 import accounts
 import session_resume as resume
@@ -65,8 +66,8 @@ def test_vault_is_bounded_and_removes_old_tickets():
 def test_browser_bridge_contains_no_credentials_or_url_storage():
     from pathlib import Path
     source=Path(resume.__file__).read_text(encoding='utf-8').split('_bridge=components.component',1)[1].split('def browser_state',1)[0]
-    assert 'sessionStorage' in source
-    assert all(word not in source for word in ('access_token','refresh_token','localStorage','location.search','location.hash'))
+    assert 'localStorage' in source
+    assert all(word not in source for word in ('access_token','refresh_token','sessionStorage','location.search','location.hash'))
 
 
 def test_browser_bridge_supports_shadow_roots_and_restores_only_opaque_handle():
@@ -80,7 +81,7 @@ def test_browser_bridge_supports_shadow_roots_and_restores_only_opaque_handle():
     js=next(keyword.value.value for keyword in declaration.keywords if keyword.arg=='js')
     script='const run = '+js.replace('export default','',1)+''';
 const saved=new Map();
-const window={location:{pathname:'/'},sessionStorage:{
+const window={location:{pathname:'/'},localStorage:{
  setItem:(k,v)=>saved.set(k,v),getItem:k=>saved.get(k)??null,removeItem:k=>saved.delete(k)}};
 let marker={dataset:{}};const changes=[];
 const root={querySelector:()=>marker}; // ShadowRoot itself has no dataset.
@@ -102,7 +103,9 @@ def test_new_streamlit_connection_restores_then_checks_current_role(monkeypatch)
     import recovery
     vault=resume.ResumeVault();ticket=vault.save(None,session())
     monkeypatch.setattr(resume,'vault',lambda:vault)
-    monkeypatch.setattr(resume,'browser_state',lambda *args,**kw:dict(ready=True,handle=ticket))
+    monkeypatch.setattr(resume,'setting',lambda name,default=None:'synthetic-service-key' if name=='SUPABASE_SERVICE_ROLE_KEY' else default)
+    sealed=resume.seal(ticket,'refresh-one')
+    monkeypatch.setattr(resume,'browser_state',lambda *args,**kw:dict(ready=True,handle=sealed))
     monkeypatch.setattr(accounts,'restore_session',lambda *args:session('restored',200))
     actor=accounts.Actor('synthetic','user@example.com',False,'user')
     check=Mock(return_value=actor);monkeypatch.setattr(accounts,'verified_actor',check)
@@ -114,7 +117,7 @@ def test_new_streamlit_connection_restores_then_checks_current_role(monkeypatch)
     ui=AppTest.from_file(Path(__file__).resolve().parents[1]/'app.py',default_timeout=30).run()
     assert not ui.exception
     assert ui.session_state.supabase_session.access_token=='access-restored'
-    assert any(h.value=='Account pending approval' for h in ui.subheader)
+    assert any(w.value==t('account_disabled','en') for w in ui.warning)
     assert not ui.get('file_uploader')
     check.assert_called_once()
 
@@ -127,3 +130,80 @@ def test_clear_session_forgets_ticket_and_requests_browser_clear(monkeypatch):
     ui.run()
     assert not ui.exception and ticket not in vault.entries
     assert ui.session_state.resume_clear_pending and 'supabase_session' not in ui.session_state
+
+
+@pytest.fixture
+def sealing(monkeypatch):
+    monkeypatch.setattr(resume,'setting',lambda name,default=None:'synthetic-service-key' if name=='SUPABASE_SERVICE_ROLE_KEY' else default)
+
+
+def test_sealed_copy_hides_tokens_and_round_trips(sealing):
+    handle='A'*43
+    blob=resume.seal(handle,'refresh-secret')
+    assert 'refresh-secret' not in blob and handle not in blob
+    assert resume.unseal(blob)==(handle,'refresh-secret')
+
+
+@pytest.mark.parametrize('blob',[None,'','x'*50,'x'*10000,{'h':'A'*43}])
+def test_forged_or_garbled_copies_are_rejected(sealing,blob):
+    with pytest.raises(accounts.AccountError,match='session_expired'):resume.unseal(blob)
+
+
+def test_copy_sealed_with_another_server_key_is_rejected(monkeypatch,sealing):
+    blob=resume.seal('A'*43,'refresh-secret')
+    monkeypatch.setattr(resume,'setting',lambda name,default=None:'other-key' if name=='SUPABASE_SERVICE_ROLE_KEY' else default)
+    with pytest.raises(accounts.AccountError):resume.unseal(blob)
+
+
+def test_restart_rebuilds_the_login_from_the_sealed_copy(monkeypatch,sealing):
+    """After a server restart the vault is empty; the browser copy brings the person back."""
+    from types import SimpleNamespace as NS
+    fresh=resume.ResumeVault();monkeypatch.setattr(resume,'vault',lambda:fresh)
+    sealed=resume.seal('B'*43,'refresh-saved')
+    monkeypatch.setattr(resume,'browser_state',lambda *a,**k:dict(ready=True,handle=sealed))
+    calls=[]
+    def restore(client,access,refresh):calls.append((access,refresh));return session('back',500)
+    monkeypatch.setattr(accounts,'restore_session',restore)
+    state={}
+    monkeypatch.setattr(resume,'st',NS(session_state=NS(**{}),rerun=lambda:None))
+    resume.st.session_state=type('S',(dict,),{'__getattr__':dict.get,'__setattr__':dict.__setitem__})()
+    assert resume.hydrate(lambda:object())
+    assert calls==[(None,'refresh-saved')]
+    assert resume.st.session_state.supabase_session.access_token=='access-back'
+    assert fresh.entries['B'*43].tokens['refresh']=='refresh-back'
+
+
+def test_unreachable_account_server_keeps_the_saved_login(monkeypatch,sealing):
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(resume,'vault',lambda:resume.ResumeVault())
+    sealed=resume.seal('C'*43,'refresh-saved')
+    monkeypatch.setattr(resume,'browser_state',lambda *a,**k:dict(ready=True,handle=sealed))
+    monkeypatch.setattr(accounts,'restore_session',Mock(side_effect=accounts.AccountError('auth_unavailable')))
+    monkeypatch.setattr(resume,'st',NS(rerun=Mock()))
+    resume.st.session_state=type('S',(dict,),{'__getattr__':dict.get,'__setattr__':dict.__setitem__})()
+    assert resume.hydrate(lambda:object())
+    assert not resume.st.session_state.get('resume_clear_pending') and resume.st.session_state.notice=='auth_unavailable'
+    resume.st.rerun.assert_not_called()
+
+
+def test_tabs_share_rotation_through_the_vault(monkeypatch):
+    """A tab holding an older token adopts the newer one instead of reusing a rotated token."""
+    from types import SimpleNamespace as NS
+    store=resume.ResumeVault();handle=store.save(None,session('new',500))
+    monkeypatch.setattr(resume,'vault',lambda:store)
+    monkeypatch.setattr(resume,'st',NS())
+    resume.st.session_state=type('S',(dict,),{'__getattr__':dict.get,'__setattr__':dict.__setitem__})(resume_handle=handle)
+    adopted=Mock(return_value=session('new',500));monkeypatch.setattr(accounts,'restore_session',adopted)
+    monkeypatch.setattr(accounts,'refresh_if_needed',lambda client,value:value)
+    result=resume.refresh(lambda:object(),session('old',100))
+    assert adopted.call_args.args[1:]==('access-new','refresh-new') and result.refresh_token=='refresh-new'
+
+
+@pytest.mark.parametrize('error,expected',[('timeout','auth_unavailable'),('rejected','session_expired')])
+def test_only_rejected_tokens_end_a_login(error,expected):
+    import httpx
+    from supabase_auth.errors import AuthApiError
+    client=Mock()
+    client.auth.refresh_session.side_effect=httpx.ReadTimeout('slow') if error=='timeout' else AuthApiError('Invalid Refresh Token',400,'refresh_token_not_found')
+    with pytest.raises(accounts.AccountError,match=expected):
+        accounts.refresh_if_needed(client,session('one',0))

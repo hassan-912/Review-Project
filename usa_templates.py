@@ -17,7 +17,7 @@ def _source(name,page,field,value,text,box,method='pdf_text'):
         box=list(box) if box else None,local_source=True,method=method)
 
 
-def _put(fields,category,name,page,key,value,text,box,status='extracted',basis=None):
+def _put(fields,category,name,page,key,value,text,box,status='extracted',basis=None,*,normalize=_key):
     value=re.sub(r'\s+',' ',str(value or '')).strip()
     if not value or not re.search(r'\w',value) or (_key(value) in ('does not apply','do not know') and not key.startswith('us_contact_')):return
     source=_source(name,page,key,value,text,box);source['document']=category
@@ -25,10 +25,12 @@ def _put(fields,category,name,page,key,value,text,box,status='extracted',basis=N
     if basis:entry['basis']=basis
     old=fields.get(key)
     if old:
-        if _key(old['value'] or '')!=_key(value):
+        if old['value'] is None or normalize(old['value'])!=normalize(value):
             entry.update(value=None,status='needs_verification',alternatives=list(dict.fromkeys(old['alternatives']+[value])))
+        elif old['status']=='needs_verification':entry['status']='needs_verification'
         entry['sources']=old['sources']+entry['sources']
     fields[key]=entry
+    return source
 
 
 CLIENT_LABELS={
@@ -157,7 +159,7 @@ def client_text_fields(text,name):
 
 
 DS_LABELS={
-    'name provided':'full_name','surnames':'surname','given names':'given_names',
+    'name provided':'full_name','full name in native alphabet':'native_name','surnames':'surname','given names':'given_names',
     'date of birth':'date_of_birth','sex':'gender','marital status':'marital_status',
     'country region of origin nationality':'nationality','national identification number':'national_id_number',
     'country region of birth':'birth_place','home address':'home_address','primary phone number':'phone','email address':'email',
@@ -184,6 +186,20 @@ DS_LABELS={
 }
 
 
+def _grouped_label(label,group):
+    """Questions repeated for several people: the last person or employer named decides whose answer it is."""
+    if label=='name of person paying for your trip':return 'payer_name',('payer','')
+    if match:=re.fullmatch(r'(employer name|relative name) (\d+)',label):
+        kind='previous' if match[1]=='employer name' else 'relative'
+        return ('previous_employer_name_' if kind=='previous' else 'relative_name_')+match[2],(kind,match[2])
+    if label in ('contact person name in the u s','primary occupation','father s surnames','other persons traveling with you'):return None,(None,'')
+    kind,number=group
+    key={('payer','telephone number'):'payer_phone',('payer','relationship to you'):'payer_relationship',
+         ('previous','telephone number'):'previous_employer_phone_',('previous','employment date from'):'previous_start_date_',
+         ('previous','employment date to'):'previous_end_date_',('relative','relationship to you'):'relative_relationship_'}.get((kind,label))
+    return (key+number if key else None),group
+
+
 def _lines(page):
     result=[]
     for block in page.get_text('dict')['blocks']:
@@ -195,7 +211,7 @@ def _lines(page):
 
 
 def ds_fields(raw,name):
-    fields={};providers={};identifiers={};languages=[];column_answers=0
+    fields={};providers={};identifiers={};languages=[];column_answers=0;group=(None,'')
     with pymupdf.open(stream=raw,filetype='pdf') as doc:
         if not any('Online Nonimmigrant Visa Application' in page.get_text() for page in doc):return {}
         for number,page in enumerate(doc,1):
@@ -209,7 +225,8 @@ def ds_fields(raw,name):
             for i,anchor in enumerate(anchors):
                 pieces=re.split(r'[:?]',anchor['text'],maxsplit=1)
                 label=_key(pieces[0])
-                key=DS_LABELS.get(label)
+                grouped,group=_grouped_label(label,group)
+                key=grouped or DS_LABELS.get(label)
                 if anchor['text'].startswith('Have you ever been refused a U.S. Visa'):key='prior_refusal'
                 dynamic=re.fullmatch(r'(social media provider platform|social media identifier|language name) (\d+)',label)
                 if not key and not dynamic:continue
@@ -220,6 +237,9 @@ def ds_fields(raw,name):
                     # Language answers occupy one row. A following YES/NO can
                     # sit slightly above its question's baseline in CEAC PDFs.
                     values=[line for line in values if abs(line['box'][1]-anchor['box'][1])<=2]
+                if len(values)>1 and all(line['text'].strip().upper() in ('YES','NO') for line in values):
+                    # The next question's YES/NO can sit slightly above its own first line.
+                    values=[min(values,key=lambda line:abs(line['box'][1]-anchor['box'][1]))]
                 inline=pieces[1].strip() if len(pieces)>1 else ''
                 if inline:values=[anchor]
                 if not values:continue
@@ -245,6 +265,8 @@ def ds_fields(raw,name):
         surname,given=fields['full_name']['value'].split(',',1)
         derived('surname',surname.strip(),['full_name'],'Name Provided uses SURNAME, GIVEN NAMES.')
         derived('given_names',given.strip(),['full_name'],'Name Provided uses SURNAME, GIVEN NAMES.')
+        for key in ('surname','given_names'):  # the evidence box must cover only this part of the name
+            fields[key]['sources']=[{**source,'field_name':key,'value':fields[key]['value']} for source in fields[key]['sources']]
     if 'full_name' not in fields and all(fields.get(k,{}).get('value') for k in ('given_names','surname')):
         derived('full_name',fields['given_names']['value']+' '+fields['surname']['value'],['given_names','surname'],
                 'Printed given names and surname.')
@@ -256,6 +278,8 @@ def ds_fields(raw,name):
         keys=[person+'_given_names',person+'_surname']
         if all(k in fields and fields[k]['value'] for k in keys):
             derived(person+'_full_name',' '.join(fields[k]['value'] for k in keys),keys,'Printed parent given names and surname.')
+    if fields.get('trip_sponsor',{}).get('value','').casefold()=='other person' and fields.get('payer_relationship',{}).get('value'):
+        derived('trip_sponsor',fields['payer_relationship']['value'],['trip_sponsor','payer_relationship'],'OTHER PERSON with the printed relationship.')
     if fields.get('occupation',{}).get('value','').casefold()=='other' and fields.get('occupation_detail',{}).get('value'):
         derived('occupation',fields['occupation_detail']['value'],['occupation','occupation_detail'],'OTHER occupation with its printed Specify Other answer.')
     for index,(value,number,box) in identifiers.items():
@@ -282,6 +306,8 @@ def booking_fields(raw,name,*,include_contact=False):
     with pymupdf.open(stream=raw,filetype='pdf') as doc:
         page=doc[0];lines=_lines(page);text=page.get_text()
         if 'Booking Confirmation' not in text or 'CONFIRMATION NUMBER' not in text:
+            if 'hilton.com' in text and 'Stay Information' in text and 'Hotel Information' in text:
+                return _hilton(doc,name,include_contact=include_contact)
             if 'hotelscomitinerary' in re.sub(r'\W','',text.casefold()):return _hotels_com(raw,name,include_contact=include_contact)
             return {}
         if include_contact:
@@ -375,4 +401,197 @@ def _hotels_com(raw,name,*,include_contact=False):
         if row.get('value'):
             fields['hotel_address']=dict(value=row['value'],status=row['status'],alternatives=[row['value']],
                 sources=[_source(name,line.get('page',1),'hotel_address',row['value'],line['text'],line.get('region_normalized')) for line in row.get('sources',[])])
+    return fields
+
+
+def _hilton(doc,name,*,include_contact=False):
+    """Hilton confirmation page: "15 MON MAR - 21 SUN MAR", with no printed year.
+
+    The year is worked out only from a full date printed in the same booking (free-cancellation
+    deadline, else the print date), and both printed weekdays must agree with it."""
+    fields={};page=doc[0];lines=_lines(page)
+    def box(line):return [v/(page.rect.width if i%2==0 else page.rect.height) for i,v in enumerate(line['box'])]
+    def heading(text):return next((l for l in lines if l['text']==text),None)
+    hotel,stay=heading('Hotel Information'),heading('Stay Information')
+    if not hotel or not stay:return {}
+    left=[l for l in lines if l['box'][0]<page.rect.width*.45]
+    block=[l for l in left if hotel['box'][3]<=l['box'][1]<stay['box'][1]-5]
+    title=[l for l in block if l['bold']]
+    if len(title)==1:
+        _put(fields,'hotel',name,1,'hotel_name',title[0]['text'],title[0]['text'],box(title[0]))
+        if include_contact:
+            rest=[l for l in block if l is not title[0]]
+            phones=[l for l in rest if re.fullmatch(r'\+?[\d\s().-]{8,}',l['text'])]
+            address=[l for l in rest if l not in phones]
+            if address:
+                bounds=[box(l) for l in address]
+                _put(fields,'hotel',name,1,'hotel_address',' '.join(l['text'] for l in address),'\n'.join(l['text'] for l in address),
+                    [min(b[0] for b in bounds),min(b[1] for b in bounds),max(b[2] for b in bounds),max(b[3] for b in bounds)])
+            if len(phones)==1:_put(fields,'hotel',name,1,'hotel_phone',phones[0]['text'],phones[0]['text'],box(phones[0]))
+    end=next((l['box'][1] for l in left if l['text'].startswith('Check-in')),None)
+    if end is None:return fields
+    dates=sorted((l for l in left if stay['box'][3]<=l['box'][1]<end),key=lambda l:l['box'][0])
+    days=[(int(m[1]),m[2].casefold(),l) for l in dates if (m:=re.fullmatch(r'\W*(\d{1,2})\s+(MON|TUE|WED|THU|FRI|SAT|SUN)',l['text']))]
+    short={key[:3]:number for key,number in MONTHS.items()}
+    months=[(short[l['text'].casefold()],l) for l in dates if l['text'].casefold() in short]
+    if len(days)!=2 or len(months)!=2:return fields
+    anchors=[]
+    for number,sheet in enumerate(doc,1):
+        for line in _lines(sheet):
+            for deadline in re.split(r'Free cancellation before',line['text'],flags=re.I)[1:]:
+                match=re.search(r'(?<!\d)(\d{1,2}) ([A-Z]+) (20\d{2})(?!\d)',deadline,re.I)
+                if not match:return fields
+                month=match[2].casefold()
+                try:anchor=date(int(match[3]),MONTHS.get(month) or short[month],int(match[1]))
+                except (KeyError,ValueError):return fields
+                anchors.append((anchor,number,sheet.rect,line))
+    if not anchors:
+        for line in lines:
+            match=re.fullmatch(r'(\d{1,2})/(\d{1,2})/(\d{2}), \d{1,2}:\d{2}\s[AP]M',line['text'])  # hilton.com prints month first
+            if match:
+                try:anchors.append((date(2000+int(match[3]),int(match[1]),int(match[2])),1,page.rect,line))
+                except ValueError:pass
+    if len({item[0] for item in anchors})!=1:return fields
+    anchor,number,rect,anchor_line=anchors[0]
+    def following(after,day,month,weekday):
+        for year in (after.year,after.year+1):
+            try:found=date(year,month,day)
+            except ValueError:continue
+            if found>=after:return found if found.strftime('%a').casefold()==weekday else None
+        return None
+    start=following(anchor,days[0][0],months[0][0],days[0][1])
+    finish=following(start,days[1][0],months[1][0],days[1][1]) if start else None
+    if not start or not finish or finish<=start:return fields
+    for key,value,(_,_,day),(_,month) in (('check_in_date',start,days[0],months[0]),('check_out_date',finish,days[1],months[1])):
+        bounds=[box(day),box(month)]
+        spot=[min(b[0] for b in bounds),min(b[1] for b in bounds),max(b[2] for b in bounds),max(b[3] for b in bounds)]
+        fields[key]=dict(value=value.isoformat(),status='extracted',alternatives=[value.isoformat()],
+            basis='Printed day, weekday and month. The booking prints no year: it was worked out from another date in this booking and both weekdays agree.',
+            sources=[_source(name,1,key,value.isoformat(),day['text']+' '+month['text'],spot),
+                     _source(name,number,key,value.isoformat(),anchor_line['text'],
+                        [v/(rect.width if i%2==0 else rect.height) for i,v in enumerate(anchor_line['box'])])])
+    return fields
+
+
+# The office's Arabic form. Word stores its right-to-left rows as "answer | question".
+ARABIC_LABELS=(
+    ('اسم الاب وتاريخ ميلاده','father'),('اسم الام وتاريخ الميلاد','mother'),
+    ('اسم الزوجه الزوج','spouse_full_name'),('جنسيه الزوجه','spouse_nationality'),
+    ('محل الميلاد','birth_city'),('دوله الميلاد','birth_country'),('تاريخ الميلاد','date_of_birth'),
+    ('الرقم القومي','national_id_number'),('الحاله الاجتماعيه','marital_status'),('الجنسيه الحاليه','nationality'),
+    ('هل سافرت امريكا من قبل','prior_us_visit'),
+    ('هل سافرت امريكا من قبل او تقدمت للحصول علي فيزا','prior_us_visit'),
+    ('هل سافرت امريكا من قبل او تقدمت للحصول علي فيزا او اترفضت في مقابله من قبل','us_history'),
+    ('هل اترفضت في مقابله من قبل','prior_refusal'),('هل يوجد لديك اقارب في امريكا','relatives_us'),
+    ('المؤهلات العليا','education'),('الدرجه','military_service'),('رقم التليفون الشخصي','phone'),('الايميل الشخصي','email'),
+    ('رابط حساب الفيس بوك','social_facebook'),('رابط لينكد ان','social_linkedin'),
+    ('متوسط الدخل الشهري','monthly_income'),('اللغات التي تجيدها','languages'),('المتكفل بمصاريف الرحله','trip_sponsor'),
+    ('الوظيفه','occupation'),('الاسم','full_name'),
+)
+ARABIC_MARITAL={'اعزب':'single','عزباء':'single','انسه':'single','متزوج':'married','متزوجه':'married',
+                'مطلق':'divorced','مطلقه':'divorced','ارمل':'widowed','ارمله':'widowed'}
+# The answer for relatives is written as relation / name, relation / name.
+ARABIC_RELATIVES={'اخي':'relative_sibling','اخويا':'relative_sibling','اختي':'relative_sibling'}
+ARABIC_NO={'لا','لا يوجد','لا يوجد احد','لم يحدث','no','none'}
+_DAY=r'(?<!\d)(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4})(?!\d)'
+
+
+def _arabic_passport_dates(value):
+    """Issue/expiry from one free-text cell. Each date must pair with its own word, all in the same order."""
+    tokens=[]
+    for match in re.finditer(_DAY+r'|(اصدار|إصدار)|(نتهاء)',value):
+        tokens.append(('date',match.groups()[:3]) if match[1] else ('passport_issue' if match[4] else 'passport_expiry',None))
+    if len(tokens)!=4:return {}
+    pairs=[tokens[:2],tokens[2:]]
+    if tokens[0][0]!='date':pairs=[pair[::-1] for pair in pairs]
+    if any(pair[0][0]!='date' or pair[1][0]=='date' for pair in pairs) or pairs[0][1][0]==pairs[1][1][0]:return {}
+    return {pair[1][0]:pair[0][1] for pair in pairs}
+
+
+def arabic_client_fields(text,name):
+    """Read the Arabic client form. Only listed questions are used, so account passwords,
+    security answers and other free text are never copied."""
+    from usa_translation import normal
+    labels=dict(ARABIC_LABELS)
+    def question(cell):
+        # Ignore trailing instructions, but never discard a relative's identity.
+        hint=re.search(r'(\([^()]*\)|\[[^\[\]]*\])\s*[:：؟?]*$',cell)
+        if hint and not re.search(r'\b(?:ال|لل|ل)?(?:زوج|زوجه|اب|ام|والد|والده)(?:ك|ه|ها)?\b',normal(hint[1])):
+            cell=cell[:hint.start()]
+        # The education box lists several sub-questions after its own heading.
+        return 'education' if normal(cell).startswith('المؤهلات العليا') else labels.get(normal(cell))
+    rows=[];passports=[]
+    for number,line in enumerate(text.splitlines(),1):
+        if '|' not in line:continue
+        cells=[cell.strip() for cell in line.split('|') if cell.strip()]
+        labelled=[(key,cell) for cell in cells if (key:=question(cell))]
+        if not labelled and len(cells)==1 and re.search(r'جواز|اصدار|نتهاء|\b(?:issue|expiry)\b',normal(cells[0])):
+            for code in re.findall(r'(?<![A-Za-z0-9])[A-Z]\d{8}(?![A-Za-z0-9])',cells[0]):
+                passports.append((number,line,code,cells[0]))
+        if len(labelled)!=1:continue
+        key,label=labelled[0]
+        if not key.startswith('spouse_') and any(normal(cell).startswith('لو متزوج') for cell in cells):continue
+        answers=[cell for cell in cells if cell!=label and not normal(cell).startswith('لو متزوج')]
+        rows.append((number,line,key,answers[0] if len(answers)==1 else None))
+    if len({key for _,_,key,_ in rows})<6:return {}
+    if len(passports)==1:
+        number,line,passport,answer=passports[0]
+        rows.append((number,line,'passport_number',answer))
+    def calendar_day(d,m,y):
+        try:return date(int(y),int(m),int(d)).isoformat()
+        except ValueError:return None
+    order=set()
+    for _,_,_,answer in rows:
+        for a,b,y in re.findall(_DAY,answer or ''):
+            if int(a)>12 and calendar_day(a,b,y):order.add('day')
+            if int(b)>12 and calendar_day(b,a,y):order.add('month')
+    fields={}
+    def put(key,value,number,line,status='extracted'):
+        source=_put(fields,'client_form',name,None,key,value,line,None,status,normalize=str.casefold)
+        if source:source.update(method='native_text',native_section=number)
+    def put_day(key,parts,number,line):
+        value=calendar_day(*parts) if order=={'day'} else None
+        put(key,value or '/'.join(parts),number,line,'extracted' if value else 'needs_verification')
+    for number,line,key,answer in rows:
+        if not answer:continue
+        if key=='passport_number':
+            put(key,passport,number,line)
+            for field,parts in _arabic_passport_dates(answer).items():put_day(field,parts,number,line)
+        elif key in ('father','mother'):
+            found=re.search(_DAY,answer)
+            put(key+'_full_name',(answer[:found.start()] if found else answer).strip(' /'),number,line)
+            if found:put_day(key+'_date_of_birth',found.groups(),number,line)
+        elif key=='date_of_birth':
+            if found:=re.fullmatch(_DAY,answer):put_day(key,found.groups(),number,line)
+        elif key in ('us_history','prior_us_visit','prior_refusal','relatives_us'):
+            plain=normal(answer) in ARABIC_NO
+            subjects=('prior_us_visit','prior_refusal') if key=='us_history' else (key,)
+            yes=key=='relatives_us' and normal(answer).split()[:1]==['نعم']
+            for field in subjects:put(field,'no' if plain else 'yes' if yes else answer,number,line,'extracted' if plain or yes else 'needs_verification')
+            if yes:
+                named=re.split(r'(\S+)\s*/\s*',answer)  # text, relation, name, relation, name ...
+                for word,person in zip(named[1::2],named[2::2]):
+                    if target:=ARABIC_RELATIVES.get(normal(word)):put(target,person.strip(),number,line)
+        elif key=='military_service':
+            plain=normal(answer) in ('اعفاء','معفي','معافي')
+            put(key,'no' if plain else answer,number,line,'extracted' if plain else 'needs_verification')
+        elif key=='marital_status':
+            value=ARABIC_MARITAL.get(normal(answer));put(key,value or answer,number,line,'extracted' if value else 'needs_verification')
+        elif key=='education':
+            years=re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)',answer)
+            if len(years)==2 and years[0]<years[1]:put('education_period','-'.join(years),number,line)
+        elif key=='occupation':
+            if key in fields:  # the second job box is the previous job
+                mobiles=re.findall(r'(?:\+\s?20|0)[ -]?1[0125](?:[ -]?\d){8}(?![ -]?\d)',answer)
+                if len(mobiles)==1:put('previous_employer_phone',mobiles[0],number,line)
+                months=re.findall(r'(?<![\d/])\d{1,2}/\d{4}(?!\d)',answer)
+                if len(months)==2:
+                    put('previous_start_date',months[0],number,line);put('previous_end_date',months[1],number,line)
+                continue
+            if len(days:=re.findall(_DAY,answer))==1:put_day('employment_start_date',days[0],number,line)
+            # The job title is separated from the company by a wide gap in this cell.
+            put(key,re.split(r'\s{2,}',answer)[0],number,line)
+        elif key=='monthly_income':
+            put(key,answer,number,line,'extracted' if re.fullmatch(r'[\d, .]+',answer) else 'needs_verification')
+        else:put(key,answer,number,line)
     return fields

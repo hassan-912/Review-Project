@@ -27,7 +27,7 @@ FIELDS: dict[str, dict[str, str]] = {
                       'booking_reference': 'id'},
     'flight_booking': {'passenger_name': 'name', 'booking_reference': 'id', 'outbound_date': 'date',
                        'outbound_from': 'text', 'outbound_to': 'text', 'outbound_departure_time': 'text',
-                       'outbound_arrival_time': 'text', 'return_date': 'date', 'return_from': 'text',
+                       'outbound_arrival_date': 'date', 'outbound_arrival_time': 'text', 'return_date': 'date', 'return_from': 'text',
                        'return_to': 'text', 'return_departure_time': 'text'},
     'insurance': {'insured_name': 'name', 'passport_number': 'id', 'policy_number': 'id',
                   'valid_from': 'date', 'valid_until': 'date', 'coverage_amount': 'money', 'currency': 'text'},
@@ -48,8 +48,8 @@ FIELDS: dict[str, dict[str, str]] = {
                  'valid_from': 'date', 'valid_until': 'date'},
     'refusal_letter': {'applicant_name': 'name', 'country': 'text', 'refusal_date': 'date', 'reasons': 'text'},
     'motivation_letter': {'applicant_name': 'name', 'destination_country': 'text', 'arrival': 'date',
-                          'departure': 'date', 'purpose': 'text'},
-    'travel_plan': {'arrival': 'date', 'departure': 'date', 'cities': 'text'},
+                          'departure': 'date', 'purpose': 'text', 'hotel_name': 'text'},
+    'travel_plan': {'arrival': 'date', 'departure': 'date', 'cities': 'text', 'hotel_name': 'text'},
     'appointment_letter': {'applicant_name': 'name', 'appointment_date': 'date', 'appointment_time': 'text'},
 }
 

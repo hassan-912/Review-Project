@@ -127,17 +127,22 @@ def parse_flight_v1_lines(lines,traveller_lines,filename='flight.pdf'):
     country={'barcelona':'Spain','madrid':'Spain'}.get(compact(outbound['destination_city']))
     if country is None:result['limitations'].append('Destination country is not in the explicit city reference; verify it.')
     status='held' if any('bookingonhold' in compact(line['text']) for line in lines if line['page']==1) else 'unknown'
+    def landing(segment):
+        # Landing at an earlier clock time than take-off is another day: leave that date unknown, never calculated.
+        times=[(segment[key] or '').zfill(5) for key in ('departure_time','arrival_time')]
+        return None if any('overnight' in note for note in result['limitations']) or times[1]<times[0] else segment['departure_date']
     result['values']=dict(origin_city=outbound['origin_city'],destination_city=outbound['destination_city'],
         destination_country=country,outbound_departure_date=outbound['departure_date'],
-        outbound_arrival_date=outbound['departure_date'] if not any('overnight' in note for note in result['limitations']) else None,
+        outbound_arrival_date=landing(outbound),
         return_departure_date=returning['departure_date'],outbound_departure_time=outbound['departure_time'],
-        return_arrival_date=returning['departure_date'] if not any('overnight' in note for note in result['limitations']) else None,
+        return_arrival_date=landing(returning),
         outbound_arrival_time=outbound['arrival_time'],return_departure_time=returning['departure_time'],
         return_arrival_time=returning['arrival_time'],traveller_name=name,booking_status=status)
     result['fields']['traveller_name']=_field(name,names,filename)
     result['destination_country_basis']='Explicit city reference (Barcelona/Madrid -> Spain); country is not printed in the route heading.'
     result['arrival_date_basis']='Same itinerary date for the inspected direct-flight layout, provided no overnight day-offset marker is present. Local times are not converted between time zones.'
-    if any(value is None for key,value in result['values'].items() if key!='destination_country'):
+    if any(value is None for key,value in result['values'].items()
+           if key not in ('destination_country','outbound_arrival_date','return_arrival_date')):
         result['limitations'].append('One or more required itinerary/traveller values are missing.')
     result['status']='needs_verification' if result['limitations'] else 'extracted'
     return result

@@ -16,6 +16,18 @@ class AccountError(RuntimeError):
     pass
 
 
+def _auth_failure(exc):
+    """Only a rejected token ends a login. A timeout or outage of the account
+    service (often just the network to its region) must never sign people out."""
+    import httpx
+    from supabase_auth.errors import AuthApiError, AuthRetryableError
+    if isinstance(exc, (httpx.HTTPError, AuthRetryableError, TimeoutError, ConnectionError)):
+        return AccountError("auth_unavailable")
+    if isinstance(exc, AuthApiError) and (getattr(exc, "status", 0) or 0) >= 500:
+        return AccountError("auth_unavailable")
+    return AccountError("session_expired")
+
+
 class ReviewLimitError(AccountError):
     def __init__(self,period,details):
         super().__init__('rate_limited')
@@ -70,6 +82,96 @@ def signup(client, username, email, password):
     return client.auth.sign_up({"email":email,"password":password,"options":{"data":{"username":username},"email_redirect_to":setting("APP_URL")}})
 
 
+TEAM_EMAIL_DOMAIN = "mgvisa.invalid"
+
+
+def username_key(value: str) -> str:
+    """Typed names map to stored usernames: "Salma Yousry" -> "salma.yousry"."""
+    return re.sub(r"\s+", ".", (value or "").strip().lower())
+
+
+def sign_in(client, identifier, password):
+    """Sign in with an email or a username. Accounts are made by administrators only."""
+    identifier = (identifier or "").strip()
+    email = identifier
+    if "@" not in identifier:
+        try:
+            rows = admin_client().table("profiles").select("email").eq("username", username_key(identifier)).limit(1).execute().data
+        except Exception as exc:
+            raise AccountError("auth_unavailable") from exc
+        if not rows or not rows[0].get("email"):
+            raise AccountError("login_failed")
+        email = rows[0]["email"]
+    try:
+        result = client.auth.sign_in_with_password({"email": email, "password": password})
+    except Exception as exc:
+        raise AccountError("login_failed") from exc
+    if not result.session:
+        raise AccountError("login_failed")
+    return result.session
+
+
+def change_password(client, session, current, new):
+    """Any password Supabase accepts (6+ characters); no character-type rules."""
+    actor = verified_actor(client, session, require_approved=False)
+    if len(new) < MIN_PASSWORD_LENGTH:
+        raise AccountError("password_short")
+    try:
+        # Re-check the current password on a throwaway client so this browser's
+        # session is untouched if it is wrong.
+        auth_client().auth.sign_in_with_password({"email": actor.email, "password": current})
+    except Exception as exc:
+        raise AccountError("current_password_wrong") from exc
+    try:
+        admin_client().auth.admin.update_user_by_id(actor.user_id, {"password": new})
+    except Exception as exc:
+        raise AccountError("password_change_failed") from exc
+
+
+def create_team_account(client, session, username, password, role="user"):
+    """Administrators create users; only a super administrator may create administrators."""
+    actor = verified_actor(client, session, require_admin=True)
+    username = username_key(username)
+    if not valid_username(username):
+        raise AccountError("username_invalid")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AccountError("password_short")
+    if role not in ("user", "admin", "super_admin") or role != "user" and actor.role != "super_admin":
+        raise AccountError("super_admin_required")
+    if admin_client().table("profiles").select("id").eq("username", username).limit(1).execute().data:
+        raise AccountError("username_taken")
+    try:
+        user = admin_client().auth.admin.create_user({"email": f"{username}@{TEAM_EMAIL_DOMAIN}", "password": password,
+            "email_confirm": True, "user_metadata": {"username": username}}).user
+        if role == "user":
+            admin_client().rpc("set_team_approval", {"p_actor": actor.user_id, "p_target": user.id, "p_approved": True}).execute()
+        else:
+            admin_client().rpc("super_admin_update", {"p_actor": actor.user_id, "p_target": user.id, "p_role": role,
+                "p_approved": True, "p_hourly": 5, "p_daily": 5}).execute()
+    except Exception as exc:
+        raise AccountError("account_create_failed") from exc
+    return username
+
+
+def reset_team_password(client, session, target_id, password):
+    """Administrators reset users' passwords; super administrators anyone's."""
+    actor = verified_actor(client, session, require_admin=True)
+    target_id = str(uuid.UUID(target_id))
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AccountError("password_short")
+    rows = admin_client().table("profiles").select("role").eq("id", target_id).limit(1).execute().data
+    if not rows or rows[0].get("role") != "user" and actor.role != "super_admin":
+        raise AccountError("super_admin_required")
+    try:
+        admin_client().auth.admin.update_user_by_id(target_id, {"password": password})
+    except Exception as exc:
+        raise AccountError("password_change_failed") from exc
+    try:
+        admin_client().table("admin_audit").insert({"actor_id": actor.user_id, "target": target_id, "action": "Password reset"}).execute()
+    except Exception:
+        pass  # The reset itself succeeded; the audit note is best effort.
+
+
 @dataclass(frozen=True)
 class Actor:
     user_id: str
@@ -92,7 +194,7 @@ def verified_actor(client, session, require_admin=False, require_approved=True, 
     try:
         user = client.auth.get_user(session.access_token).user
     except Exception as exc:
-        raise AccountError("session_expired") from exc
+        raise _auth_failure(exc) from exc
     if user is None:
         raise AccountError("session_expired")
     try:
@@ -114,29 +216,31 @@ def refresh_if_needed(client, session, force=False):
     if force or (session.expires_at or 0) <= time.time() + 120:
         try:
             response = client.auth.refresh_session(session.refresh_token)
-            if not response.session or not response.user:
-                raise AccountError("session_expired")
-            return response.session
         except Exception as exc:
-            raise AccountError("session_expired") from exc
+            raise _auth_failure(exc) from exc
+        if not response.session or not response.user:
+            raise AccountError("session_expired")
+        return response.session
     return session
 
 
 def restore_session(client, access_token, refresh_token):
-    """Consume legacy URL tokens once; the app immediately removes them from the URL."""
-    try:
-        response = client.auth.set_session(access_token, refresh_token)
-        if response.session and response.user:
-            return response.session
-    except Exception:
-        pass
+    """Rebuild a session from saved tokens. Network trouble is reported as auth_unavailable."""
+    failure = None
+    if access_token:
+        try:
+            response = client.auth.set_session(access_token, refresh_token)
+            if response.session and response.user:
+                return response.session
+        except Exception as exc:
+            failure = _auth_failure(exc)
     try:
         response = client.auth.refresh_session(refresh_token)
         if response.session and response.user:
             return response.session
-    except Exception:
-        pass
-    raise AccountError("session_expired")
+    except Exception as exc:
+        failure = _auth_failure(exc) if not failure or str(failure) == "session_expired" else failure
+    raise failure or AccountError("session_expired")
 
 
 def reserve_review(client, session, request_id=None, client_name=""):
@@ -234,6 +338,12 @@ def log_review(client, session, client_name, country, score):
 def finish_attempt(client, session, request_id, score=None):
     actor = verified_actor(client, session)
     admin_client().table("review_attempts").update({"status":"completed" if score is not None else "failed","score":score}).eq("request_id",request_id).eq("user_id",actor.user_id).execute()
+
+
+def save_attempt_score(client, session, request_id, score):
+    """Record the score while the attempt stays 'running': Gemini usage is only granted to a running attempt."""
+    actor = verified_actor(client, session)
+    admin_client().table("review_attempts").update({"score":score}).eq("request_id",request_id).eq("user_id",actor.user_id).execute()
 
 
 def team_attempts(client, session):

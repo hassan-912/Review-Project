@@ -11,8 +11,18 @@ _add('extracted_engine_local', 'Read locally: Gemini extraction was not used for
      'قُرئت محليًا: لم تُستخدم قراءة Gemini في هذه المراجعة.')
 _add('extracted_low_count', '{count} value(s) need checking against the original.',
      '{count} قيمة تحتاج إلى مراجعة مع المستند الأصلي.')
+_add('gemini_partial', 'Gemini returned no values for: {files}. Check these files yourself.',
+     'لم يُرجع Gemini أي قيم من: {files}. يُرجى مراجعة هذه الملفات يدويًا.')
+_add('extra_papers_not_read', 'Not checked, the connection was too slow: {files}. Check these files yourself.',
+     'لم تُفحص بسبب بطء الاتصال: {files}. يُرجى مراجعة هذه الملفات يدويًا.')
+_add('review_incomplete_files', 'This review is NOT complete: {files} could not be read. Do not rely on it. Press Review to run it again.',
+     'هذه المراجعة غير مكتملة: تعذرت قراءة {files}. لا تعتمد عليها. اضغط «مراجعة» لإعادتها.')
+_add('review_incomplete', 'This review is NOT complete: the documents could not be read. Do not rely on it. Press Review to run it again.',
+     'هذه المراجعة غير مكتملة: تعذرت قراءة المستندات. لا تعتمد عليها. اضغط «مراجعة» لإعادتها.')
 _add('gemini_status_unavailable', 'Gemini extraction was unavailable, so the local reading was used. You can run the review again.',
      'تعذرت قراءة Gemini، لذلك استُخدمت القراءة المحلية. يمكنك إعادة المراجعة.')
+_add('gemini_status_timeout', 'Gemini did not answer in time, so the local reading was used. You can run the review again.',
+     'لم يستجب Gemini في الوقت المحدد، لذلك استُخدمت القراءة المحلية. يمكنك إعادة المراجعة.')
 _add('gemini_status_daily_limit', "Today's Gemini requests are used up (resets {reset}). The local reading was used.",
      'انتهت طلبات Gemini لهذا اليوم (يُعاد التعيين {reset}). استُخدمت القراءة المحلية.')
 _add('gemini_status_blocked_free_tier', 'Gemini is on the free tier, so no client files were sent. An admin must set a paid key (GEMINI_BILLING_TIER=paid).',
@@ -60,6 +70,7 @@ FIELD_LABELS = {
     'passenger_name': ('Passenger name', 'اسم المسافر'), 'outbound_date': ('Outbound date', 'تاريخ الذهاب'),
     'outbound_from': ('Outbound from', 'الذهاب من'), 'outbound_to': ('Outbound to', 'الذهاب إلى'),
     'outbound_departure_time': ('Outbound departure time', 'وقت إقلاع الذهاب'),
+    'outbound_arrival_date': ('Outbound arrival date', 'تاريخ وصول الذهاب'),
     'outbound_arrival_time': ('Outbound arrival time', 'وقت وصول الذهاب'), 'return_date': ('Return date', 'تاريخ العودة'),
     'return_from': ('Return from', 'العودة من'), 'return_to': ('Return to', 'العودة إلى'),
     'return_departure_time': ('Return departure time', 'وقت إقلاع العودة'), 'insured_name': ('Insured name', 'اسم المؤمَّن عليه'),

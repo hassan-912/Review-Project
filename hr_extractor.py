@@ -162,7 +162,7 @@ def parse_hr_lines(lines,filename):
                 notes=['Leave request dates and signature boxes do not prove approval.'] if leave_request else [])
 
 
-def hr_pdf_lines(raw,language='ar'):
+def hr_pdf_lines(raw,language='ar',read_scans=True):
     """Native text first; optional Arabic model reads scans locally."""
     from offline_ocr import pdf_lines
     if language=='en':return pdf_lines(raw)
@@ -176,20 +176,21 @@ def hr_pdf_lines(raw,language='ar'):
                         if text:result.append(dict(text=text,page=number,confidence=None,method='pdf_text',
                             region_normalized=[line['bbox'][0]/page.rect.width,line['bbox'][1]/page.rect.height,
                                                line['bbox'][2]/page.rect.width,line['bbox'][3]/page.rect.height]))
-            else:
+            elif read_scans:
                 from offline_ocr import arabic_image_lines
                 pix=page.get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False)
                 result.extend(dict(line,page=number) for line in arabic_image_lines(pix.tobytes('png')))
     return result
 
 
-def extract_hr_documents(documents,language='ar',reviewed=None):
+def extract_hr_documents(documents,language='ar',reviewed=None,read_scans=True):
     """documents is [(filename, pdf_bytes)]; all fragments remain independent evidence."""
     names=[name for name,_ in documents]
     if len(set(names))!=len(names):raise ValueError('HR source filenames must be unique.')
     records=[]
     for filename,raw in documents:
-        lines=hr_pdf_lines(raw,language)
+        # read_scans: True, False, or the set of filenames whose scans must be read.
+        lines=hr_pdf_lines(raw,language,read_scans if isinstance(read_scans,bool) else filename in read_scans)
         record=parse_hr_lines(lines,filename)
         with pymupdf.open(stream=raw,filetype='pdf') as pdf:page_count=len(pdf)
         record.update(source_sha256=sha256(raw).hexdigest(),pages=page_count,lines=lines)
@@ -285,11 +286,12 @@ def compare_hr_with_application(hr,application):
     if all(dates):
         start,end,arrival,departure=dates
         if start>end or arrival>departure:reason='The leave or travel date range is reversed; confirm the dates.'
-        else:matched=start<=arrival and end>=departure;reason=None
+        # Leave must start strictly before arrival and end strictly after departure.
+        else:matched=start<arrival and end>departure;reason=None
     check('hr.leave_covers_trip',['leave_start','leave_end'],f'{start or "?"} to {end or "?"}',
           f'{arrival or "?"} to {departure or "?"}','HR leave period','Visa application travel period',matched,reason)
     for row in checks:
         if row['check']=='hr.leave_covers_trip' and row['status']!='unverified':
-            row['message']='HR leave dates cover the full application travel period.' if row['status']=='match' else 'HR leave dates do not cover the full application travel period.'
+            row['message']='HR leave starts before and ends after the application travel period.' if row['status']=='match' else 'HR leave must start before the travel start date and end after the travel end date.'
     return dict(checks=checks,notes=['Salary is recorded as HR evidence; the supplied visa form has no salary field, so no salary-match check is invented.',
                                   'Company/employer means the employing organization. Signer/approver names are not substituted for the employee.'])

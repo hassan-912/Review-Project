@@ -20,30 +20,18 @@ STATUS = {'status': 'completed', 'model': 'gemini-3.8-flash', 'requests_left': 1
 
 def app(status, lang):
     def script(status, lang):
-        from extraction_view import render_extracted_data
-        render_extracted_data({'gemini_extraction': status, 'source_files': {}}, lang)
+        from extraction_view import render_reading_problems
+        render_reading_problems({'gemini_extraction': status, 'source_files': {}}, lang)
     return AppTest.from_function(script, args=(status, lang), default_timeout=20).run()
 
 
-@pytest.mark.parametrize('lang,heading,check', [('en', 'Extracted data', 'Check'), ('ar', 'البيانات المستخرجة', 'تحقق')])
-def test_panel_lists_documents_and_confidence_labels_in_english_and_arabic(lang, heading, check):
-    at = app(STATUS, lang)
-    assert not at.exception
-    assert at.subheader[0].value == heading
-    # An expander with an icon is reported as a status container by AppTest.
-    labels = [getattr(child, 'label', '') for child in at.main.children.values()]
-    assert any('passport.jpg' in label for label in labels)
-    table = at.dataframe[0].value
-    assert table.iloc[0][table.columns[2]] == check  # low rows first
-
-
-def test_low_confidence_reasons_are_shown_and_counted():
+def test_the_report_lists_no_readings_and_names_only_unread_files():
     at = app(STATUS, 'en')
-    table = at.dataframe[0].value
-    assert 'could not be read' in table.iloc[0][table.columns[5]]
-    assert table.iloc[2][table.columns[5]] == ''  # high rows need no reason
-    assert any('1 value(s) need checking' in warning.value for warning in at.warning)
-    assert any('gemini-3.8-flash' in caption.value for caption in at.caption)
+    assert not at.exception and not at.subheader and not at.dataframe and not at.warning and not at.caption
+    at = app({**STATUS, 'missed': ['certificate.pdf']}, 'en')
+    assert 'certificate.pdf' in at.caption[0].value
+    at = app({**STATUS, 'missed': ['certificate.pdf'], 'core_files': ['passport.jpg']}, 'en')
+    assert not at.caption  # an extra supporting paper
 
 
 @pytest.mark.parametrize('status,text', [('unavailable', 'local reading was used'), ('blocked_free_tier', 'free tier'),
@@ -72,7 +60,7 @@ def test_requests_left_counter_text(monkeypatch):
         render_requests_left('en')
     at = AppTest.from_function(script, default_timeout=20).run()
     texts = [caption.value for caption in at.caption]
-    assert any('14 / 20' in text and 'gemini-3.8-flash' in text and '10:00 Cairo' in text for text in texts)
+    assert any('14 / 20' in text and 'gemini-3.6-flash' in text and '10:00 Cairo' in text for text in texts)
 
 
 def test_status_message_resets_in_cairo_time():

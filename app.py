@@ -5,7 +5,9 @@ from html import escape
 import csv
 from io import StringIO
 import logging
+import os
 import time
+import traceback
 import uuid
 from datetime import datetime, date, time as datetime_time, timedelta
 from zoneinfo import ZoneInfo
@@ -30,9 +32,11 @@ VISA_PROGRAMS = ('schengen', 'canada', 'usa', 'uk')
 SCHENGEN_COUNTRIES = ('spain', 'france', 'germany', 'italy', 'netherlands', 'sweden', 'belgium', 'greece')
 TRIP_TYPES = ('tourism','business')
 LOCAL_ENGINE_VERSION = 'local-v21-gemini-extraction'
-# Display snapshots are refreshed every 15 seconds by the background watchdog.
+# Display snapshots are refreshed every 15 seconds by the background watchdog, so
+# pages draw from them instead of waiting ~1 s on the account server. A tab that
+# was in the background still redraws at once while the watchdog catches up.
 # Submitted work still bypasses them and checks live access/service controls.
-DISPLAY_SNAPSHOT_SECONDS = 30
+DISPLAY_SNAPSHOT_SECONDS = 300
 
 
 def review_scope_available():
@@ -67,7 +71,7 @@ def render_review_scope():
     if previous is not None and previous != scope:
         # Files and reports belong to their selected destination, never to a new workspace.
         st.session_state.upload_generation += 1
-        st.session_state.review_result = None
+        st.session_state.review_result = None; st.session_state.held_review_result = None
         st.session_state.review_requested = False
         st.session_state.pop('upload_thumbnails', None)
         st.session_state.pop('document_cache',None)
@@ -76,7 +80,6 @@ def render_review_scope():
         name = t('trip_business') if trip_type=='business' else t('country_'+country) if country else t('program_'+program)
         st.info(t('destination_processing', destination=name))
         return False
-    st.caption(t('usa_workspace') if program=='usa' else t('schengen_workspace',destination=t('country_'+country,lang)))
     return True
 
 
@@ -90,7 +93,7 @@ def _init_session_state():
         for key,value in zip(('visa_program','schengen_country','trip_type'),pending['scope']):
             if value is not None:st.session_state.setdefault(key,value)
     defaults = {"lang":"en", "auth_client":None, "supabase_session":None, "actor":None,
-                "review_result":None, "review_cache":{}, "review_requested":False, "notice":None, "upload_generation":0,
+                "review_result":None, "held_review_result":None, "review_cache":{}, "review_requested":False, "notice":None, "upload_generation":0,
                 "recovery_client":None, "recovery_session":None}
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -139,11 +142,17 @@ def _restore_session_from_params():
         st.session_state.notice = "session_expired"
 
 
+def _error_place(exc):
+    """Type and code location only: the message itself can contain client details or tokens."""
+    frames=traceback.extract_tb(exc.__traceback__)
+    code=f' code={exc}' if isinstance(exc,AccountError) else ''
+    return type(exc).__name__+code+' at '+' < '.join(f'{os.path.basename(f.filename)}:{f.lineno}' for f in reversed(frames[-4:]))
+
+
 def _refresh_actor(force=False):
     client = get_auth_client()
-    session = accounts.refresh_if_needed(client, st.session_state.supabase_session)
+    session = session_resume.refresh(get_auth_client, st.session_state.supabase_session)
     st.session_state.supabase_session = session
-    session_resume.remember(session)
     cached=st.session_state.get('actor_snapshot')
     if not force and cached and cached[1]==session.access_token and time.monotonic()-cached[0]<DISPLAY_SNAPSHOT_SECONDS:
         return cached[2]
@@ -151,6 +160,45 @@ def _refresh_actor(force=False):
     st.session_state.actor_snapshot=(time.monotonic(),session.access_token,actor)
     st.session_state.actor = actor
     return actor
+
+
+UNREACHABLE=('auth_unavailable','service_unavailable','quota_unavailable')
+
+
+def _drop_private_results():
+    for key in ('review_result','held_review_result'):st.session_state[key]=None
+    st.session_state.review_cache={}
+
+
+def confirm_access_with_retry(waits=(2,4,8)):
+    """Approval and service status, retried across short network drops; revoked access is never retried."""
+    for wait in (*waits,None):
+        try:
+            actor=_refresh_actor(force=True)
+            if not actor.approved:raise AccountError('access_revoked')
+            accounts.ensure_service_available()
+            return actor
+        except AccountError as exc:
+            if str(exc) not in UNREACHABLE or wait is None:raise
+            time.sleep(wait)
+
+
+def render_held_review():
+    """A finished review whose access check could not reach the server yet."""
+    if not st.session_state.get('held_review_result'):return
+    st.warning(t('review_held'))
+    if st.button(t('show_held_review'),key='show_held_review',type='primary'):
+        try:
+            confirm_access_with_retry(waits=(2,))
+        except AccountError as exc:
+            if str(exc) in UNREACHABLE:
+                st.error(t('auth_unavailable'))
+                return
+            st.session_state.held_review_result=None
+            st.error(t(str(exc)))
+            return
+        st.session_state.review_result=st.session_state.pop('held_review_result')
+        st.rerun()
 
 
 def _service_controls(force=False):
@@ -170,6 +218,11 @@ def _service_controls(force=False):
 def session_watchdog():
     if not st.session_state.get("supabase_session"):
         return
+    try:
+        # Keep this browser's encrypted login copy current, so reloads and restarts keep people signed in.
+        session_resume.save_in_browser()
+    except Exception as exc:
+        capture_error(exc,'session_resume_save')
     if st.session_state.pop('watchdog_full_run',False):
         st.session_state.setdefault('watchdog_next_check',time.monotonic()+15)
         return
@@ -182,9 +235,8 @@ def session_watchdog():
             if time.monotonic()<st.session_state.get('watchdog_next_check',0):
                 return
             from session_poll import start
-            session=accounts.refresh_if_needed(get_auth_client(),session)
+            session=session_resume.refresh(get_auth_client,session)
             st.session_state.supabase_session=session
-            session_resume.remember(session)
             st.session_state.watchdog_pending=(session.access_token,time.monotonic(),start(get_auth_client(),session.access_token))
             st.session_state.watchdog_next_check=time.monotonic()+15
             return
@@ -208,11 +260,16 @@ def session_watchdog():
         if controls['maintenance_enabled'] != st.session_state.get('maintenance_active',False):
             st.rerun()
         if previous and (previous.approved != actor.approved or previous.role != actor.role):
-            st.session_state.review_result = None
+            st.session_state.review_result = None; st.session_state.held_review_result = None
             st.session_state.review_cache = {}
             st.session_state.pop('document_cache',None)
             st.rerun()
     except AccountError as exc:
+        if str(exc) == "auth_unavailable":
+            # A slow or unreachable account server is not a sign-out: keep everything and retry.
+            st.session_state.pop('watchdog_pending',None)
+            st.session_state.watchdog_next_check=time.monotonic()+15
+            return
         if str(exc) == "session_expired":
             _clear_local_session("session_expired")
         else:
@@ -225,10 +282,18 @@ def pill(key, css=None, lang=None):
     return f'<span class="pill {escape(css or key)}">{escape(t(key, lang))}</span>'
 
 
+@st.cache_resource
+def brand_logo_uri():
+    import base64
+    from pathlib import Path
+    svg=(Path(__file__).resolve().parent/'assets'/'mg-logo-white.svg').read_bytes()
+    return 'data:image/svg+xml;base64,'+base64.b64encode(svg).decode()
+
+
 def render_header():
     brand, language = st.columns([5,1.25], vertical_alignment="center")
     with brand:
-        st.html(f'<div style="display:flex;align-items:center;gap:12px"><span class="brand-mark">MG</span><strong>{escape(t("brand"))}</strong></div>')
+        st.html(f'<div style="display:flex;align-items:center;gap:12px"><span class="brand-logo"><img src="{brand_logo_uri()}" alt="MG"></span><strong>{escape(t("brand"))}</strong></div>')
     with language:
         st.segmented_control(t("language"), ["en","ar"], key="lang", required=True,
                              format_func=lambda x: "EN" if x == "en" else "عربي",
@@ -237,84 +302,35 @@ def render_header():
 
 
 def render_pending_screen(standalone=False):
-    with st.container(border=True,key="card_pending"):
-        st.subheader(t("pending_title"))
-        st.write(t("pending_text"))
-        for index, key in enumerate(("created","approval","unlocked")):
-            state = "done" if index == 0 else "waiting"
-            st.html(f'<p>{pill(state)} &nbsp; {escape(t(key))}</p>')
-        if st.button(t("check_status"), key="check_status", width="stretch"):
-            if standalone:
-                st.info(t("check_status_hint"))
-            else:
-                try:
-                    _refresh_actor()
-                    st.rerun()
-                except AccountError as exc:
-                    st.error(t(str(exc)))
-        if not standalone and st.button(t("sign_out"), key="pending_signout", width="stretch"):
-            _supabase_sign_out()
-            st.rerun()
+    """Accounts are created already active; an inactive one was switched off by an administrator."""
+    st.warning(t("account_disabled"))
+    if not standalone and st.button(t("sign_out"), key="pending_signout"):
+        _supabase_sign_out()
+        st.rerun()
 
 
 @st.fragment
 def render_auth_screen(management_only=False):
-    st.caption(t("internal"))
+    """Sign-in only: administrators create every account (no self sign-up)."""
     st.title(t("access_title"))
-    st.write(t("access_description"))
-    left, right = st.columns([1.15,1], gap="large")
-    with left, st.container(border=True,key="card_access"):
-        mode = 'sign_in' if management_only else st.segmented_control(t("navigation"), ["sign_in","create_account","forgot_password"],
-                                    default="sign_in", required=True, format_func=t, key="access_mode")
-        with st.form("auth_form"):
-            username = st.text_input(t("username"),key="signup_username",max_chars=32,help=t("username_hint")).strip() if mode == "create_account" else ""
-            email = st.text_input(t("email"), key="email", max_chars=254).strip()
-            password = st.text_input(t("password"), type="password", key="password") if mode != "forgot_password" else ""
-            if mode == "create_account":
-                st.caption(t("password_short"))
-            confirm = st.text_input(t("confirm_password"), type="password", key="confirm_password") if mode == "create_account" else ""
-            submitted = st.form_submit_button(t("reset_send" if mode == "forgot_password" else mode), type="primary", width="stretch")
+    _, middle, _ = st.columns([1,2,1]) if not management_only else (None, st.container(), None)
+    with middle, st.container(border=True,key="card_access"):
+        with st.form("auth_form",border=False):
+            identifier = st.text_input(t("username_or_email"), key="email", max_chars=254, autocomplete="username").strip()
+            password = st.text_input(t("password"), type="password", key="password", autocomplete="current-password")
+            submitted = st.form_submit_button(t("sign_in"), type="primary", width="stretch")
         if submitted:
-            if not accounts.valid_email(email):
-                st.error(t("email_invalid"))
-                return
-            if mode == "create_account" and len(password) < accounts.MIN_PASSWORD_LENGTH:
-                st.error(t("password_short"))
-                return
-            if mode == "create_account" and password != confirm:
-                st.error(t("password_mismatch"))
-                return
+            if not identifier or not password:
+                st.error(t("login_failed")); return
             try:
-                client = get_auth_client()
-                if mode == "sign_in":
-                    result = client.auth.sign_in_with_password({"email":email,"password":password})
-                    if not result.session:
-                        st.error(t("login_failed"))
-                        return
-                    st.session_state.supabase_session = result.session
+                with st.spinner(t("sign_in")):
+                    st.session_state.supabase_session = accounts.sign_in(get_auth_client(), identifier, password)
                     _refresh_actor()
-                    st.rerun()
-                elif mode == "create_account":
-                    accounts.signup(client,username,email,password)
-                    # Signup can auto-create an SDK session; it must never grant app access.
-                    st.session_state.auth_client = None
-                    st.success(t("signup_success"))
-                else:
-                    app_url = setting("APP_URL")
-                    if not app_url:
-                        st.info(t("reset_unavailable"))
-                        return
-                    client.auth.reset_password_email(email, {"redirect_to":app_url})
-                    st.success(t("reset_sent"))
+                st.rerun()
             except AccountError as exc:
                 st.error(t(str(exc)))
             except Exception:
-                st.error(t("login_failed" if mode == "sign_in" else "signup_failed" if mode == "create_account" else "auth_unavailable"))
-    with right:
-        if not management_only:
-            render_pending_screen(standalone=True)
-    st.caption(t("upload_formats"))
-    st.caption(t("privacy"))
+                st.error(t("auth_unavailable"))
 
 
 def handle_recovery():
@@ -382,7 +398,6 @@ def render_pipeline_stepper(active_step=1):
 
 def render_upload_ui():
     st.title(t("review_title"))
-    st.write(t('usa_review_description') if st.session_state.get('visa_program')=='usa' else t('review_description'))
     if not render_review_scope():
         st.session_state.review_requested=False
         return None
@@ -420,7 +435,7 @@ def _request_review():
 
 def _clear_review_files():
     st.session_state.upload_generation+=1
-    st.session_state.review_result=None
+    st.session_state.review_result=None; st.session_state.held_review_result=None
     st.session_state.review_cache={}
     st.session_state.review_requested=False
     st.session_state.pop('document_cache',None)
@@ -430,8 +445,6 @@ def _render_upload_fields():
     usa=st.session_state.get('visa_program')=='usa'
     client_name = st.text_input(t("client_name"), placeholder=t("client_placeholder"),max_chars=150,key="client_name")
     st.subheader(t("upload_title"))
-    st.caption(t("upload_hint"))
-    st.caption(t('usa_upload_hint') if usa else t('combined_hint' if st.session_state.get('schengen_country','spain')=='spain' else 'combined_hint_schengen'))
     uploaded={}
     icons=dict(zip(CATEGORIES,("badge","description","article","hotel","flight","health_and_safety","work","map","account_balance","event","folder")))
     icons.update(national_id_translation='translate',bank_declaration='account_balance',ds160='description',client_form='assignment_ind')
@@ -443,20 +456,11 @@ def _render_upload_fields():
             widget_key=f"upload_{st.session_state.upload_generation}_{category}"
             with columns[index % 3], st.container(border=True, key='slot_'+category):
                 st.markdown(f':material/{icons[category]}: **{t("doc_"+category)}**')
-                if category=='bank_statement':st.caption(t('bank_scope'))
-                if category=='appointment':st.caption(t('appointment_hint'))
-                if category in ('supporting','national_id_translation'):st.caption(t('supporting_translation_hint'))
-                if category in ('insurance','supporting','employment'):st.caption(t('local_template_hint'))
                 files=st.file_uploader(t("doc_"+category),type=UPLOAD_EXTENSIONS,
                                        accept_multiple_files=True,key=widget_key,max_upload_size=20,label_visibility="collapsed")
                 if files:
                     uploaded.setdefault(upload_slot_category(category),[]).extend((f.name,f.getvalue()) for f in files)
-                elif category=='passport':
-                    st.caption(t('passport_upload_missing'))
-    st.caption(t("upload_formats"))
-    st.caption(t('usa_privacy' if usa else 'privacy'))
     st.session_state.pop('upload_thumbnails',None)
-    st.caption(t("log_notice"))
     return uploaded,client_name
 
 
@@ -484,7 +488,7 @@ def review_documents(*args,**kwargs):
 
 
 def run_review(uploaded_files,client_name,force_refresh=False):
-    st.session_state.review_result=None
+    st.session_state.review_result=None; st.session_state.held_review_result=None
     if not review_scope_available():
         st.info(t('review_scope_unavailable')); return
     client_name=client_name.strip()
@@ -498,7 +502,7 @@ def run_review(uploaded_files,client_name,force_refresh=False):
     now=time.monotonic()
     cache={k:v for k,v in st.session_state.review_cache.items() if now-v[0]<1800}
     st.session_state.review_cache=cache
-    progress=st.empty(); skeleton=st.empty()
+    progress=st.empty(); detail=st.empty(); skeleton=st.empty()
     attempt_id=None
     attempt_finished=False
     attempt_score=None
@@ -528,39 +532,55 @@ def run_review(uploaded_files,client_name,force_refresh=False):
                     progress.info(t('gemini_wait',seconds=seconds))
                 # Gemini reads every document for this attempt; the local reading stays as the fallback.
                 gemini=dict(client=client,session=session,attempt_id=attempt_id,on_wait=gemini_wait)
-            result=review_documents(uploaded_files,lang=st.session_state.lang,progress=update,
-                                    extraction_cache=st.session_state.document_cache,
-                                    review_country=st.session_state.get('schengen_country','spain'),gemini=gemini)
+            import offline_ocr
+            started=time.monotonic()
+            def pages_read(count):
+                detail.caption(t('ocr_pages_read',count=count,seconds=int(time.monotonic()-started)))
+            with offline_ocr.reporting(pages_read):
+                result=review_documents(uploaded_files,lang=st.session_state.lang,progress=update,
+                                        extraction_cache=st.session_state.document_cache,
+                                        review_country=st.session_state.get('schengen_country','spain'),gemini=gemini)
+            detail.empty()
             if len(cache)>=3:
                 cache.pop(next(iter(cache)))
-            cache[key]=(now,result.copy())
+            from gemini_extraction.service import incomplete
+            # Pressing Review again must read the file again, not bring back a reading that failed.
+            if incomplete(result.get('gemini_extraction')):cache.pop(key,None)
+            else:cache[key]=(now,result.copy())
         program=st.session_state.get('visa_program','schengen')
         result.update({"client_name":client_name,"hash":key,"visa_program":program,
                        "review_country":'usa' if program=='usa' else st.session_state.get('schengen_country','spain'),
                        "trip_type":None if program=='usa' else 'tourism'})
-        if program=='schengen' and attempt_id and result.get('narrative_requested'):
-            try:
-                from narrative_reviewer.ui import prepare
-                from narrative_reviewer.service import run_review as run_gemini
-                with st.spinner(t('reasoning_running')):
-                    packet=prepare(result,st.session_state.lang)
-                    result['narrative_review']=run_gemini(packet,client,session,attempt_id)
-            except AccountError:
-                raise
-            except Exception as exc:
-                capture_error(exc,'gemini_review')
-                result['narrative_review']=dict(status='unavailable',findings=[],limitations=[])
-            cache[key]=(now,result.copy())
-        # Recheck approval after extraction before showing private evidence.
-        actor=_refresh_actor(force=True)
-        if not actor.approved:raise AccountError('access_revoked')
-        accounts.ensure_service_available()
-        st.session_state.review_result=result
+        result['advice_requested']=program=='schengen' and bool(setting('GEMINI_API_KEY')) and (result.get('gemini_extraction') or {}).get('status')=='completed'
+        if program=='schengen' and attempt_id and (result.get('narrative_requested') or result['advice_requested']) and not result.get('narrative_review'):
+            # The letter/itinerary check runs below the finished report, so the score never waits for it.
+            result['narrative_autorun']=True
+            # It belongs to this review attempt: it must not use another review from the person's quota.
+            result['narrative_attempt_id']=attempt_id
         attempt_score=result["score"].score
+        # Recheck approval after extraction before showing private evidence. A dropped
+        # connection must not throw away minutes of finished work: retry, then hold the result.
+        try:
+            confirm_access_with_retry()
+        except AccountError as exc:
+            if str(exc) not in UNREACHABLE:raise
+            st.session_state.held_review_result=result
+            attempt_finished=bool(result.get('narrative_autorun'))  # its letter check still has to run
+            st.warning(t('review_held'))
+            return
+        st.session_state.review_result=result
         if attempt_id:
             try:
-                accounts.finish_attempt(client,st.session_state.supabase_session,attempt_id,result["score"].score)
+                # The automatic letter check needs a running attempt; render_report finishes it afterwards.
+                save=accounts.save_attempt_score if result.get('narrative_autorun') else accounts.finish_attempt
                 attempt_finished=True
+                save(client,st.session_state.supabase_session,attempt_id,result["score"].score)
+            except AccountError as exc:
+                if str(exc)=='access_revoked':
+                    _drop_private_results()
+                    raise
+                capture_error(exc,'review_attempt_log')
+                st.warning(t("log_failed"))
             except Exception as exc:
                 capture_error(exc,'review_attempt_log')
                 st.warning(t("log_failed"))
@@ -568,15 +588,18 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             accounts.log_review(client,st.session_state.supabase_session,client_name,
                                 'USA' if program=='usa' else result["extraction"].main_schengen_destination,result["score"].score)
         except Exception as exc:
+            if isinstance(exc,AccountError) and str(exc)=='access_revoked':
+                _drop_private_results()
+                raise
             capture_error(exc,'review_history')
             st.warning(t("log_failed"))
-        st.success(t("review_complete"))
+        from gemini_extraction.service import incomplete
+        if not incomplete(result.get('gemini_extraction')):st.success(t("review_complete"))
     except AccountError as exc:
         if str(exc) in ('auth_unavailable','quota_unavailable','service_unavailable'):
             capture_error(exc,'review_access')
         if isinstance(exc,accounts.ReviewLimitError):
             st.error(t('rate_limited_details',period=t(exc.period),**exc.details))
-            st.caption(t('review_attempts_hint'))
         else:
             st.error(t(str(exc)))
     except Exception as exc:
@@ -594,8 +617,9 @@ def run_review(uploaded_files,client_name,force_refresh=False):
 
 
 def timeline_rows(extraction,issues,lang):
-    from validator import employment_applies, _parse_date, accommodation_window
-    flight_start=_parse_date(extraction.flight.departure_date)
+    from validator import employment_applies, _parse_date, accommodation_window, landing_date
+    leaves=_parse_date(extraction.flight.departure_date)
+    lands=landing_date(extraction) or leaves
     flight_end=_parse_date(extraction.flight.return_date)
     rows=[]
     records=[("flight",extraction.flight.departure_date,extraction.flight.return_date),
@@ -612,13 +636,16 @@ def timeline_rows(extraction,issues,lang):
             continue
         a,b=_parse_date(start),_parse_date(end)
         status="check"
+        # Leave and the flight count from departure; the stay itself counts from landing.
+        flight_start=leaves if category in ("flight","employment") else lands
         if flight_start and flight_end and flight_start<flight_end and a and b and a<b:
             if category in ("insurance","employment","hotel"):
                 status="aligned" if a<=flight_start and b>=flight_end else "gap"
             else:
                 status="aligned" if a==flight_start and b==flight_end else "check"
-        if category=="hotel" and any(i.field_name in ("check_in_date","check_out_date") for i in issues):
-            status="gap"
+        dates=[i for i in issues if category=="hotel" and i.field_name in ("check_in_date","check_out_date")]
+        if dates:
+            status="check" if all(i.message_key=="dates.landing_unknown" for i in dates) else "gap"
         rows.append((t("doc_"+category,lang),start,end,status))
     return rows
 
@@ -669,18 +696,28 @@ def render_report(result):
         return
     from report_view import render_report_view
     def authorize():
-        actor=_refresh_actor(force=True)
-        if not actor.approved:raise AccountError('access_revoked')
-        accounts.ensure_service_available()
-    def reason(packet):
+        confirm_access_with_retry()
+    def reason(packet,on_status=None,**extra):
         from narrative_reviewer.service import run_review as run_gemini
         authorize()
+        initial=result.pop('narrative_attempt_id',None)
+        if initial:
+            # The first, automatic run shares the factual review's attempt and quota.
+            try:
+                response=run_gemini(packet,get_auth_client(),st.session_state.supabase_session,initial,on_status=on_status,**extra)
+                authorize()
+                return response
+            finally:
+                try:
+                    accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,initial,result['score'].score)
+                except Exception as exc:
+                    capture_error(exc,'review_attempt_log')
         attempt=str(uuid.uuid4())
         client=get_auth_client();session=st.session_state.supabase_session
         accounts.reserve_review(client,session,request_id=attempt,client_name=result.get('client_name',''))
         completed=False
         try:
-            response=run_gemini(packet,client,session,attempt)
+            response=run_gemini(packet,client,session,attempt,on_status=on_status,**extra)
             authorize()
             completed=True
             return response
@@ -735,28 +772,91 @@ def render_logs(rows,team=False,key_prefix="log"):
         st.download_button(t("export_csv"),buffer.getvalue().encode("utf-8-sig"),file_name="MG-reviews.csv",mime="text/csv",key=key_prefix+"_csv",on_click='ignore')
 
 
+HISTORY_CACHE_SECONDS=60
+
+
+def history_rows(logs):
+    """One row per client and country: attempt count, first/last attempt and the last score."""
+    grouped={}
+    for row in logs:
+        name,_,country=(row.get("client_name") or "").partition(":::")
+        name=" ".join(name.split()); country=country.strip()
+        stamp=row.get("timestamp") or row.get("requested_at") or ""
+        try:
+            when=datetime.fromisoformat(stamp.replace("Z","+00:00")).astimezone(ZoneInfo("Africa/Cairo"))
+        except ValueError:
+            continue
+        key=(name.casefold(),country.casefold())
+        entry=grouped.setdefault(key,dict(client=name or t("unknown"),country=country,attempts=0,first=when,last=when,score=None))
+        entry["attempts"]+=1
+        entry["first"]=min(entry["first"],when)
+        if when>=entry["last"] or entry["score"] is None and entry["attempts"]==1:
+            entry["last"]=when
+            entry["score"]=float(row["score"]) if row.get("score") is not None else None
+    return sorted(grouped.values(),key=lambda entry:entry["last"],reverse=True)
+
+
+def _history_logs(force=False):
+    cached=st.session_state.get("history_logs")
+    if not force and cached and time.monotonic()-cached[0]<HISTORY_CACHE_SECONDS:
+        return cached[1]
+    logs=accounts.review_logs(get_auth_client(),st.session_state.supabase_session)
+    st.session_state.history_logs=(time.monotonic(),logs)
+    return logs
+
+
+def country_name(code):
+    key="country_"+code.casefold() if code else ""
+    return t(key) if key in STRINGS else (code if code.isupper() else code.title()) if code else t("unknown")
+
+
+@st.fragment
 def render_my_history():
-    st.title(t("history")); st.write(t("history_description"))
+    st.title(t("history"))
     try:
-        rows=normalized_logs(accounts.review_logs(get_auth_client(),st.session_state.supabase_session))
+        rows=history_rows(_history_logs())
     except Exception:
         st.error(t("history_failed")); return
     if not rows:
         st.info(t("history_empty")); return
-    grouped={}
-    counts={}
-    for row in rows:
-        name=row["client_name"]
-        counts[name]=counts.get(name,0)+1
-        grouped.setdefault(name,{k:v for k,v in row.items() if k not in ("agent","agent_email")})
-    for name,row in grouped.items():
-        row["edits_done"]=t("yes" if counts[name]>1 else "no")
-    st.caption(t("log_scope",count=len(rows)))
-    render_logs(list(grouped.values()))
+    filters=st.container(key="history_filters")
+    search_column,country_column=filters.columns([2,1])
+    search=search_column.text_input(t("search"),key="history_search",placeholder=t("client_name"),
+        label_visibility="collapsed",icon=":material/search:").strip().casefold()
+    countries=sorted({row["country"] for row in rows},key=country_name)
+    chosen=country_column.multiselect(t("history_filter_country"),countries,key="history_countries",
+        format_func=country_name,placeholder=t("history_filter_country"),label_visibility="collapsed")
+    with filters.expander(t("filter"),icon=":material/tune:"):
+        oldest=min(row["first"] for row in rows).date(); newest=max(row["last"] for row in rows).date()
+        span=st.date_input(t("history_filter_dates"),value=(oldest,newest),min_value=oldest,max_value=newest,
+            key="history_dates",format="DD/MM/YYYY")
+        low,high=st.slider(t("history_filter_score"),0,100,(0,100),step=5,key="history_scores")
+        repeat=st.toggle(t("history_filter_repeat"),key="history_repeat")
+    start,end=(span[0],span[-1]) if isinstance(span,(list,tuple)) and span else (oldest,newest)
+    shown=[row for row in rows
+        if (not search or search in row["client"].casefold())
+        and (not chosen or row["country"] in chosen)
+        and start<=row["last"].date()<=end
+        and (row["score"] is None and (low,high)==(0,100) or row["score"] is not None and low<=row["score"]<=high)
+        and (not repeat or row["attempts"]>1)]
+    st.caption(t("history_count",shown=len(shown),total=len(rows)))
+    if not shown:
+        st.info(t("no_results")); return
+    labels=dict(client=t("client_name"),last=t("history_last_attempt"),country=t("history_filter_country"),
+        attempts=t("history_attempts"),score=t("history_last_score"))
+    order=["client","last","country","attempts","score"]
+    if st.session_state.lang=="ar": order.reverse()
+    table=[{labels[key]:(country_name(row[key]) if key=="country" else row[key].replace(tzinfo=None) if key=="last" else row[key])
+            for key in order} for row in shown]
+    st.dataframe(table,hide_index=True,width="stretch",column_order=[labels[key] for key in order],column_config={
+        labels["last"]:st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
+        labels["attempts"]:st.column_config.NumberColumn(format="%d"),
+        labels["score"]:st.column_config.ProgressColumn(min_value=0,max_value=100,format="%.0f%%"),
+    })
 
 
 def render_admin_dashboard():
-    st.title(t("admin")); st.write(t("admin_description"))
+    st.title(t("admin"))
     client=get_auth_client(); session=st.session_state.supabase_session
     sections=['admin_reviews','admin_access','admin_uploads','admin_team_log','admin_costs','admin_maintenance']
     if st.session_state.get('admin_section') not in sections:
@@ -773,7 +873,6 @@ def render_admin_dashboard():
     if section=='admin_reviews':
         st.subheader(t('admin_reviews'))
         render_review_controls(client,session,is_super)
-        st.caption(t('attempts_hint'))
         render_logs(attempts,team=True,key_prefix='overview_attempts')
     elif section=='admin_access':
         render_access_management(client,session,profiles)
@@ -781,8 +880,7 @@ def render_admin_dashboard():
         st.subheader(t('admin_team_log'))
         render_logs(rows,team=True)
         with st.expander(t('attempts')):
-            st.caption(t('attempts_hint'))
-            render_logs(attempts,team=True,key_prefix='attempts')
+                render_logs(attempts,team=True,key_prefix='attempts')
     elif section=='admin_costs':
         from cost_dashboard import render_cost_dashboard
         render_cost_dashboard(client,session,st.session_state.lang)
@@ -794,7 +892,40 @@ def render_admin_dashboard():
         render_maintenance_controls(client,session)
 
 
+def render_create_account(client,session):
+    is_super=st.session_state.actor.role=="super_admin"
+    with st.expander(t("create_team_account"),icon=":material/person_add:",expanded=not st.session_state.get("team_account_created")):
+        with st.form("create_team_account_form",clear_on_submit=True):
+            username=st.text_input(t("username"),max_chars=32,help=t("username_hint"))
+            password=st.text_input(t("password"),type="password",autocomplete="new-password",help=t("password_short"))
+            roles=["user","admin","super_admin"] if is_super else ["user"]
+            role=st.selectbox(t("role"),roles,format_func=lambda key,lang=st.session_state.lang:t(key,lang),disabled=not is_super,key="new_account_role")
+            create=st.form_submit_button(t("create_team_account"),type="primary")
+        if create:
+            try:
+                made=accounts.create_team_account(client,session,username,password,role)
+                st.session_state.team_account_created=made
+                st.success(t("account_created",username=made))
+            except AccountError as exc:
+                st.error(t(str(exc)))
+
+
+def render_member_password(client,session,profile):
+    if profile["id"]==st.session_state.actor.user_id:return
+    if profile.get("role")!="user" and st.session_state.actor.role!="super_admin":return
+    with st.expander(t("reset_member_password")):
+        with st.form("reset_password_"+profile["id"],clear_on_submit=True):
+            password=st.text_input(t("new_password"),type="password",autocomplete="new-password",help=t("password_short"))
+            if st.form_submit_button(t("save_password")):
+                try:
+                    accounts.reset_team_password(client,session,profile["id"],password)
+                    st.success(t("reset_member_done"))
+                except AccountError as exc:
+                    st.error(t(str(exc)))
+
+
 def render_access_management(client,session,profiles):
+    render_create_account(client,session)
     st.subheader(t("approval_queue"))
     for original in sorted(profiles,key=lambda p:bool(p.get("is_approved"))):
         profile={**original,"daily_limit":min(5,original.get("daily_limit",5))}
@@ -817,6 +948,7 @@ def render_access_management(client,session,profiles):
                         st.rerun()
                     except AccountError as exc:
                         st.error(t(str(exc)))
+            render_member_password(client,session,profile)
             if st.session_state.actor.role=="super_admin":
                 snapshot=tuple(profile.get(key,default) for key,default in
                     (('role','user'),('is_approved',False),('hourly_limit',5),('daily_limit',5)))
@@ -827,7 +959,7 @@ def render_access_management(client,session,profiles):
                 saved[profile['id']]=snapshot
                 with st.expander(t('permissions_and_limits')):
                     unlimited=profile.get('role') in ('admin','super_admin')
-                    st.caption(t('admin_reviews_unlimited') if unlimited else t('review_limits_hint'))
+                    if unlimited:st.caption(t('admin_reviews_unlimited'))
                     with st.form("permissions_"+profile["id"]):
                         roles=["user","admin","super_admin"]
                         role=st.selectbox(t("role"),roles,index=roles.index(profile.get("role","user")),
@@ -861,7 +993,6 @@ def render_review_controls(client,session,is_super):
 
 def render_maintenance_controls(client,session):
     st.subheader(t('admin_maintenance'))
-    st.caption(t('maintenance_hint'))
     try:
         active=_service_controls()['maintenance_enabled']
         st.warning(t('maintenance_message')) if active else st.success(t('website_live'))
@@ -875,7 +1006,6 @@ def render_maintenance_controls(client,session):
 
 def render_category_order_editor(client,session):
     st.subheader(t('category_order'))
-    st.caption(t('category_order_hint'))
     order=st.session_state.setdefault('category_order_draft',list(current_category_order()))
     order=category_order(order)
     selected=st.selectbox(t('category_to_move'),order,format_func=lambda c:t('doc_'+c),key='category_to_move')
@@ -899,8 +1029,7 @@ def render_bank_budget(result):
     from finance_review import assess_budget
     with st.container(border=True):
         st.subheader(t('bank_budget'))
-        st.caption(t('bank_scope'))
-        controls,note=st.columns([1,2],vertical_alignment='center')
+        controls,_=st.columns([1,2],vertical_alignment='center')
         allowance=controls.number_input(t('daily_allowance'),min_value=0.0,max_value=2000.0,
             value=75.0,step=5.0,key='daily_budget_'+result.get('hash','report'),help=t('allowance_hint'))
         original=result['budget']
@@ -908,7 +1037,6 @@ def render_bank_budget(result):
         budget=assess_budget(result['extraction'],allowance,rates=result.get('exchange_snapshot'))
         if budget!=original:result.pop('pdfs',None)
         result['budget']=budget
-        note.caption(t('budget_scope'))
         balances,trip=st.columns(2,gap='large')
         if not budget['balances']:balances.warning(t('balance_unreadable'))
         for bank in budget['balances']:
@@ -951,15 +1079,6 @@ def render_maintenance_page():
 
 
 
-def render_how_it_works():
-    st.title(t("how")); st.write(t("how_description"))
-    for step,key in zip(("step_read","step_rules","step_business","step_score"),("how_read","how_rules","how_business","how_score")):
-        with st.container(border=True,key="card_how_"+step):
-            st.subheader(t(step)); st.write(t(key))
-    st.caption(t("upload_formats"))
-    st.caption(t("privacy")); st.caption(t("score_note"))
-
-
 def main():
     _init_session_state()
     initialize_monitoring()
@@ -992,12 +1111,16 @@ def main():
     except AccountError as exc:
         if str(exc)=="session_expired":
             _clear_local_session("session_expired"); st.rerun()
-        st.error(t(str(exc))); return
+        if str(exc)=="auth_unavailable" and st.session_state.get('actor'):
+            # Keep working from the last verified check; submitting a review still checks live.
+            actor=st.session_state.actor
+        else:
+            st.error(t(str(exc))); return
     st.session_state.watchdog_full_run=True
     session_watchdog()
     if maintenance:
         st.session_state.review_requested=False
-        st.session_state.review_result=None
+        st.session_state.review_result=None; st.session_state.held_review_result=None
         st.session_state.review_cache={}
         st.session_state.pop('document_cache',None)
         if not (actor.approved and actor.role=='super_admin'):
@@ -1010,7 +1133,7 @@ def main():
         return
     if not actor.approved:
         st.session_state.review_requested=False
-        st.session_state.review_result=None
+        st.session_state.review_result=None; st.session_state.held_review_result=None
         st.session_state.review_cache={}
         st.session_state.pop('document_cache',None)
         render_pending_screen(); return
@@ -1027,25 +1150,46 @@ def render_workspace():
         _render_workspace(actor)
     except Exception as exc:
         reference=capture_error(exc,'page')
-        logger.error('Page failed; reference=%s',reference)
+        logger.error('Page failed; reference=%s %s',reference,_error_place(exc))
         st.error(t('review_failed',reference=reference))
+
+
+def render_account_menu(actor):
+    team_only=actor.email.endswith("@"+accounts.TEAM_EMAIL_DOMAIN)
+    st.markdown("**"+escape(actor.username or actor.email)+"**")
+    if actor.username and not team_only: st.caption(actor.email)
+    with st.form("change_password_form",clear_on_submit=True):
+        st.markdown("**"+t("change_password")+"**")
+        current=st.text_input(t("current_password"),type="password",autocomplete="current-password")
+        new=st.text_input(t("new_password"),type="password",autocomplete="new-password",help=t("password_short"))
+        confirm=st.text_input(t("confirm_password"),type="password",autocomplete="new-password")
+        save=st.form_submit_button(t("save_password"),type="primary",width="stretch")
+    if save:
+        if len(new)<accounts.MIN_PASSWORD_LENGTH: st.error(t("password_short"))
+        elif new!=confirm: st.error(t("password_mismatch"))
+        else:
+            try:
+                accounts.change_password(get_auth_client(),st.session_state.supabase_session,current,new)
+                st.success(t("password_updated"))
+            except AccountError as exc:
+                st.error(t(str(exc)))
+    if st.button(t("sign_out"),width="stretch",key="account_sign_out"):
+        _supabase_sign_out(); st.rerun()
 
 
 def _render_workspace(actor):
     nav,out=st.columns([5,1])
-    pages=["review","history","how"]+(["admin"] if actor.role in ("admin","super_admin") else [])
+    pages=["review","history"]+(["admin"] if actor.role in ("admin","super_admin") else [])
     if st.session_state.get("current_page") not in pages:
         st.session_state.current_page="review"
     with nav:
-        page=st.segmented_control(t("navigation"),pages,format_func=t,key="current_page",required=True)
+        page=st.segmented_control(t("navigation"),pages,format_func=t,key="current_page",required=True,label_visibility="collapsed")
     with out:
-        if st.button(t("sign_out"),width="stretch"):
-            _supabase_sign_out(); st.rerun()
-    st.html('<span class="muted ltr">'+escape((actor.username+" · " if actor.username else "")+actor.email)+'</span>')
+        with st.popover(t("my_account"),width="stretch"):
+            render_account_menu(actor)
     if page!='review':st.session_state.review_requested=False
     if page=="history": render_my_history(); return
     if page=="admin": render_admin_dashboard(); return
-    if page=="how": render_how_it_works(); return
     upload_form=render_upload_ui()
     if upload_form is None:
         return
@@ -1057,6 +1201,7 @@ def _render_workspace(actor):
         uploaded,client=request['uploaded_files'],request['client_name']
         with st.spinner(t('review_starting'),show_time=True):
             run_review(uploaded,client)
+    render_held_review()
     result=st.session_state.review_result
     if result:
         if result["hash"]!=_compute_upload_hash(uploaded) or result["client_name"]!=client.strip():
@@ -1070,5 +1215,5 @@ if __name__=="__main__":
         main()
     except Exception as exc:
         reference=capture_error(exc,'page')
-        logger.error('Page failed; reference=%s',reference)
+        logger.error('Page failed; reference=%s %s',reference,_error_place(exc))
         st.error(t('review_failed',reference=reference))

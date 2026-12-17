@@ -50,3 +50,23 @@ def resolve_citations(packet, response):
             return dict(**reference,visual=True)
         return {key:resolve(child) for key,child in value.items()}
     return resolve(deepcopy(response))
+
+
+def without_unproven(packet, response):
+    """Leave out only the parts whose source is not in the file; one bad reference must not cost the whole review."""
+    def proven(part):
+        try:
+            resolve_citations(packet,part)
+            return True
+        except ValueError:
+            return False
+    response=deepcopy(response);dropped=0
+    for name in ('findings','bank_assessments'):
+        parts=response.get(name) or []
+        kept=[part for part in parts if proven(part)]
+        dropped+=len(parts)-len(kept)
+        if parts:response[name]=kept
+    for name in ('budget_proposal','salary_reference'):
+        if response.get(name) and not proven(response[name]):
+            response[name]=None;dropped+=1
+    return response,dropped

@@ -1,10 +1,71 @@
 """Optional local OCR. Documents are never sent to a remote service."""
-from functools import lru_cache
+import copy
+import threading
+from contextlib import contextmanager
+import hashlib
+import time
+from collections import OrderedDict
+from functools import lru_cache, wraps
 from io import BytesIO
 from threading import RLock,Thread
 import pymupdf
 
 _OCR_LOCK=RLock()
+
+# Within a review the same pages are read by several steps (fields, appointment, booking
+# costs, bank figures, translation dates). Each scanned page costs ~20 s of CPU, so results
+# are kept briefly in this process's memory only (never on disk), keyed by a hash of the bytes.
+_CACHE_SECONDS=1800
+_CACHE_SIZE=96
+_cache=OrderedDict()
+_CACHE_LOCK=RLock()
+
+
+def _cached(function):
+    @wraps(function)
+    def wrapper(raw,*args,**kwargs):
+        # The current engines are part of the key, so swapping an engine never reuses old text.
+        key=(function.__name__,hashlib.sha256(raw).hexdigest(),repr(args),repr(sorted(kwargs.items())),
+             id(globals().get('_engine')),id(globals().get('_arabic_engine')),id(globals().get('image_lines')))
+        now=time.monotonic()
+        with _CACHE_LOCK:
+            hit=_cache.get(key)
+            if hit and now-hit[0]<_CACHE_SECONDS:
+                _cache.move_to_end(key)
+                return copy.deepcopy(hit[1])
+        value=function(raw,*args,**kwargs)
+        if function.__name__ in ('image_lines','arabic_image_lines'):_page_read()
+        with _CACHE_LOCK:
+            _cache[key]=(now,copy.deepcopy(value))
+            _cache.move_to_end(key)
+            while len(_cache)>_CACHE_SIZE:_cache.popitem(last=False)
+        return value
+    return wrapper
+
+
+_progress=threading.local()
+
+
+@contextmanager
+def reporting(callback):
+    """While active, callback(pages_read) runs after each page the OCR engine reads on this thread."""
+    _progress.callback,_progress.count=callback,0
+    try:
+        yield
+    finally:
+        _progress.callback=None
+
+
+def _page_read():
+    callback=getattr(_progress,'callback',None)
+    if callback:
+        _progress.count+=1
+        try:callback(_progress.count)
+        except Exception:pass
+
+
+def clear_cache():
+    with _CACHE_LOCK:_cache.clear()
 
 
 @lru_cache(maxsize=1)
@@ -36,6 +97,7 @@ def start_ocr_warmup():
     return thread
 
 
+@_cached
 def image_lines(raw):
     from PIL import Image
     import numpy as np
@@ -48,6 +110,30 @@ def image_lines(raw):
         method='local_ocr') for box,text,score in result or []]
 
 
+@_cached
+def image_words(raw):
+    """Single words with positions, to point at one wrong word on a scan."""
+    from PIL import Image,ImageOps
+    import numpy as np
+    image=ImageOps.exif_transpose(Image.open(BytesIO(raw))).convert('RGB')
+    with _OCR_LOCK:result,_=_engine()(np.array(image),use_cls=False,return_word_box=True)
+    words=[]
+    for number,row in enumerate(result or []):
+        if len(row)<5 or not row[3]:continue
+        for box,text in zip(row[3],row[4]):
+            xs,ys=[point[0] for point in box],[point[1] for point in box]
+            words.append(dict(text=str(text),line=number,region_normalized=[
+                float(min(xs)/image.width),float(min(ys)/image.height),float(max(xs)/image.width),float(max(ys)/image.height)]))
+    return words
+
+
+@_cached
+def pdf_words(raw,page_number):
+    with pymupdf.open(stream=raw,filetype='pdf') as pdf:
+        pix=pdf[page_number-1].get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False)
+    return image_words(pix.tobytes('png'))
+
+
 @lru_cache(maxsize=1)
 def _arabic_engine():
     from rapidocr import RapidOCR,LangRec,OCRVersion,ModelType
@@ -57,6 +143,7 @@ def _arabic_engine():
         'EngineConfig.onnxruntime.intra_op_num_threads':2,'EngineConfig.onnxruntime.inter_op_num_threads':1})
 
 
+@_cached
 def arabic_image_lines(raw):
     from PIL import Image
     import numpy as np
@@ -69,6 +156,7 @@ def arabic_image_lines(raw):
         method='local_arabic_ocr') for box,text,score in zip(result.boxes,result.txts,result.scores)]
 
 
+@_cached
 def arabic_image_line(raw):
     """Recognize one already located text line without splitting a printed ID into digits."""
     from PIL import Image
@@ -79,6 +167,7 @@ def arabic_image_line(raw):
                  method='local_arabic_ocr') for text,score in zip(result.txts or [],result.scores or [])]
 
 
+@_cached
 def pdf_lines(raw,pages=None):
     """Return page text/positions; render only pages without a usable text layer."""
     result=[]
@@ -99,6 +188,7 @@ def pdf_lines(raw,pages=None):
     return result
 
 
+@_cached
 def pdf_region_lines(raw,page_number,region):
     """A tight labelled region can keep a nearby CONTACT heading out of a name."""
     with pymupdf.open(stream=raw,filetype='pdf') as pdf:

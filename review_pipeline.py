@@ -11,32 +11,76 @@ from source_checks import printed_form_checks, translation_date_checks, reservat
 from finance_review import grounded_financial_data, assess_budget, exchange_rates,extract_booking_costs
 
 
+CORE=('passport','visa_form','flight','hotel','insurance')
+
+
+def _cap_unread(score,uploaded,extraction):
+    """A file nobody could read must not look perfect: the score never exceeds the share of core documents read."""
+    from dataclasses import replace
+    if extraction.extraction_mode!='local':return score
+    supplied=[key for key in CORE if uploaded.get(key)]
+    read={record.get('category') for record in extraction.local_results
+          if any((field or {}).get('status') in ('extracted','confirmed') for field in (record.get('fields') or {}).values())}
+    if not supplied or set(supplied)<=read:return score
+    return replace(score,score=min(score.score,round(100*len(read&set(supplied))/len(supplied),1)))
+
+
 def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None):
     """gemini: optional dict(client, session, attempt_id, on_wait) to read every document with Gemini."""
+    import logging,time
+    started=time.monotonic();timings={}
+    def mark(name):
+        # Durations only (no names, files or values) so slow reviews can be diagnosed from the server log.
+        timings[name]=round(time.monotonic()-started-sum(timings.values()),1)
     from document_ingestion import normalize_uploads
     uploaded_files,conversions=normalize_uploads(uploaded_files)
+    mark('convert')
     submitted_files=uploaded_files
     uploaded_files = unique_uploads(uploaded_files)
     def step(number):
         if progress:
             progress(number)
     step(1)
+    pending=None
+    if gemini is not None:
+        # Send the files to Gemini first so its reading runs while the local reading works.
+        import gemini_extraction
+        pending=gemini_extraction.start_extraction(uploaded_files,**gemini)
+        mark('gemini_send')
     extraction_options={}
     if extraction_cache is not None:extraction_options['cache']=extraction_cache
     if review_country is not None:extraction_options['review_country']=review_country
-    extraction = extract_documents(uploaded_files,**extraction_options)
+    # A dict means nothing was sent to Gemini, so the full local reading is needed right away.
+    gemini_reading=pending is not None and not isinstance(pending,dict)
+    if gemini_reading:extraction_options['read_hr_scans']=False
+    try:extraction = extract_documents(uploaded_files,**extraction_options)
+    except Exception:
+        if gemini_reading:gemini_extraction.abandon(pending)
+        raise
+    mark('local_reading')
     gemini_status=None
-    if gemini is not None:
-        # Gemini reads every document; validated values replace the local reading before any check.
-        # Any problem leaves the local reading in place and is reported on the report screen.
-        import gemini_extraction
-        gemini_status=gemini_extraction.run_extraction(uploaded_files,extraction,**gemini)
+    if pending is not None:
+        # Validated Gemini values replace the local reading before any check. Any problem
+        # (including the time budget) leaves the local reading in place and is reported.
+        def reread(filenames):
+            return extract_documents(uploaded_files,**{**extraction_options,'read_hr_scans':frozenset(filenames)})
+        gemini_status=gemini_extraction.finish_extraction(pending,extraction,reread)
+        mark('gemini_wait')
+        if gemini_reading and (gemini_status or {}).get('status')=='timeout':
+            # The time is spent: minutes of local OCR would only add values that no rule accepts.
+            extraction.review_limitations.append('Scanned employment pages were not read because Gemini did not answer in time.')
+        elif gemini_reading and (gemini_status or {}).get('status')!='completed':
+            # Gemini gave nothing usable: read the scanned employment pages locally after all.
+            extraction_options.pop('read_hr_scans')
+            extraction = extract_documents(uploaded_files,**extraction_options)
+            mark('local_fallback')
     from appointment_review import ground_appointments
     ground_appointments(extraction, uploaded_files)
     extract_booking_costs(extraction,uploaded_files)
     grounded_financial_data(extraction,uploaded_files)
     source_issues = (([] if extraction.extraction_mode=='local' else printed_form_checks(extraction, uploaded_files)) + translation_date_checks(uploaded_files)
                      + reservation_and_title_checks(extraction, uploaded_files))
+    mark('grounding')
     step(2)
     issues = run_validation(extraction) + source_issues
     step(3)
@@ -65,8 +109,11 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
             direct_reference=issue.found_value is not None and any(
                 loc.get('value')==issue.expected_value and not loc.get('preview') for loc in issue.reference_evidence)
             issue.check_origin='local_key_value' if direct_reference else 'local_rule'
+    from file_consistency import file_consistency_issues
+    issues += file_consistency_issues(extraction,gemini_status,uploaded_files,issues)
     step(4)
     score = calculate_score(issues, _cover_letter_is_complete(extraction), _leave_is_confirmed(extraction))
+    score = _cap_unread(score,uploaded_files,extraction)
     order = {"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}
     issues.sort(key=lambda x: (not x.affects_score, order[x.severity.value]))
     texts = {name:text for category,group in uploaded_files.items() if category!='bank_statement' for name,raw in group
@@ -74,8 +121,11 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     writing = writing_recommendations(extraction,lang,texts)
     rates=exchange_rates() if 'bank_statement' in uploaded_files else None
     budget=assess_budget(extraction,rates=rates) if 'bank_statement' in uploaded_files else None
+    mark('checks_and_report')
+    logging.getLogger('review_timing').warning('review timings (s): %s files=%s total=%.0f',
+        timings,sum(len(group) for group in uploaded_files.values()),time.monotonic()-started)
     step(5)
-    return {"extraction":extraction, "issues":issues, "biz_result":business, "score":score,
+    return {"timings":timings,"extraction":extraction, "issues":issues, "biz_result":business, "score":score,
             "lang":lang, "engine":"local_python_ocr", "writing":writing,
             "extraction_engine":'gemini' if gemini_status and gemini_status.get('status')=='completed' else 'local',
             "gemini_extraction":gemini_status,

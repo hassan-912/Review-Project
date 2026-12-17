@@ -43,7 +43,7 @@ def test_default_correction_view_has_source_images_not_value_cards(lang):
     assert not any(c.value==t('usa_contact_hotel_workflow',lang) for c in ui.caption)
     cache=ui.session_state.report
     assert any('hotel.pdf' in key for key in cache['reference_images_v1'])
-    assert any('ds160.pdf' in key for key in cache['correction_images_v3'])
+    assert any('ds160.pdf' in key for key in cache['correction_images_v4'])
 
 
 def native_result():

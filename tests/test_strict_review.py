@@ -174,3 +174,35 @@ def test_duplicate_username_is_explicit(monkeypatch):
     monkeypatch.setattr(accounts,'admin_client',lambda:db)
     with pytest.raises(accounts.AccountError,match='username_taken'):
         accounts.signup(Mock(),'existing','test@example.com','abcdefgh')
+
+
+@pytest.mark.parametrize('form_dob',['01/01/1990','1990-01-01','1 Jan 1990'])
+def test_dob_format_difference_is_not_a_mismatch(complete_extraction,form_dob):
+    complete_extraction.visa_form.date_of_birth=form_dob
+    assert not any(i.field_name=='date_of_birth' for i in run_validation(complete_extraction))
+
+
+def test_dob_real_difference_is_still_flagged(complete_extraction):
+    complete_extraction.visa_form.date_of_birth='02/01/1990'
+    assert any(i.field_name=='date_of_birth' and i.affects_score for i in run_validation(complete_extraction))
+
+
+def test_passport_validity_uses_application_departure_without_flight(complete_extraction):
+    from validator import _check_passport_expiry
+    complete_extraction.passport.passport_expiry='2027-03-01'
+    complete_extraction.flight.return_date=None
+    # Application departure 2027-01-10 needs validity until 2027-04-10.
+    assert any(i.message_key=='validation.13' for i in _check_passport_expiry(complete_extraction))
+
+
+@pytest.mark.parametrize('doc',['flight','hotel'])
+def test_rule_one_covers_flight_and_hotel_passport_number_once(complete_extraction,doc):
+    target=complete_extraction.flight if doc=='flight' else complete_extraction.hotel[0]
+    target.passport_number='TEST12346'
+    rows=[i for i in run_validation(complete_extraction) if i.field_name=='passport_number' and i.found_value=='TEST12346']
+    assert len(rows)==1 and rows[0].severity==Severity.CRITICAL
+
+
+def test_passport_number_spacing_is_not_a_mismatch(complete_extraction):
+    complete_extraction.flight.passport_number='test 12345'
+    assert not any(i.field_name=='passport_number' for i in run_validation(complete_extraction))

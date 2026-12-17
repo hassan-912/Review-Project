@@ -1,13 +1,34 @@
 [theme]
+# MG Consultations
 base = "light"
-primaryColor = "#0067DA"
-backgroundColor = "#F3F7FC"
+primaryColor = "#2D3845"
+backgroundColor = "#F6F7F9"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#0B1F3A"
-borderColor = "#7B8DA6"
+textColor = "#17202A"
+linkColor = "#0C2B59"
+borderColor = "#DCE2E8"
 showWidgetBorder = true
-font = "sans-serif"
+font = "Mulish:https://fonts.googleapis.com/css2?family=Mulish:wght@400;600;700&display=swap"
+headingFont = "Changa:https://fonts.googleapis.com/css2?family=Changa:wght@500;600;700&display=swap"
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+headingFontSizes = ["34px", "24px", "20px", "17px", "15px", "14px"]
 baseRadius = "12px"
+buttonRadius = "12px"
+dataframeBorderColor = "#DCE2E8"
+dataframeHeaderBackgroundColor = "#F6F7F9"
+
+blueColor = "#0C2B59"
+blueTextColor = "#0C2B59"
+blueBackgroundColor = "#E7ECF1"
+greenColor = "#1E7A4F"
+greenTextColor = "#1E7A4F"
+greenBackgroundColor = "#E3F3EA"
+yellowColor = "#9A5B00"
+yellowTextColor = "#9A5B00"
+yellowBackgroundColor = "#FDF1DC"
+redColor = "#B42318"
+redTextColor = "#B42318"
+redBackgroundColor = "#FDE7E5"
 
 [server]
 headless = true

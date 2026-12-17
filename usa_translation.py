@@ -59,7 +59,8 @@ GROUPS={
     'medicine':('medicine','طب'),
     'law':('law','حقوق','قانون'),
     'computer_science':('computer science','علوم الحاسب','علوم الحاسوب'),
-    'egypt':('egy','egypt','egyptian','مصر','مصري'),
+    'egypt':('egy','egypt','egyptian','مصر','مصري','مصرية'),
+    'parent':('parent','father','mother','ابي','والدي','امي','والدتي'),
     'self':('self','myself','نفسي'),
 }
 TERMS={normal(term):concept for concept,terms in GROUPS.items() for term in terms}

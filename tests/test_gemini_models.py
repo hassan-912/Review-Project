@@ -28,7 +28,7 @@ def test_models_come_from_settings(monkeypatch):
     values = {'GEMINI_EXTRACTION_MODEL': 'gemini-3.8-flash', 'GEMINI_REVIEW_MODEL': 'gemini-4-carbon'}
     settings(monkeypatch, values)
     assert g.extraction_model() == 'gemini-3.8-flash'
-    assert g.review_models() == ('gemini-4-carbon', 'gemini-3.6-flash')
+    assert g.review_models() == ('gemini-4-carbon', 'gemini-3.5-flash-lite')
     values['GEMINI_FALLBACK_MODEL'] = 'gemini-4-hydrogen'
     assert g.review_models() == ('gemini-4-carbon', 'gemini-4-hydrogen')
     values['GEMINI_REVIEW_MODEL'] = 'gemini-9-unknown'
@@ -37,12 +37,11 @@ def test_models_come_from_settings(monkeypatch):
 
 
 def test_defaults_and_legacy_alias(monkeypatch):
-    # Existing deployments keep their review model and quota fallback unless they opt in.
     settings(monkeypatch, {})
-    assert g.extraction_model() == 'gemini-3.8-flash'
-    assert g.review_models() == ('gemini-3.8-flash', 'gemini-3.6-flash')
-    settings(monkeypatch, {'GEMINI_MODEL': 'gemini-3.6-flash'})
-    assert g.review_models() == ('gemini-3.6-flash',)
+    assert g.extraction_model() == 'gemini-3.5-flash-lite'
+    assert g.review_models() == ('gemini-3.6-flash', 'gemini-3.5-flash-lite')
+    settings(monkeypatch, {'GEMINI_MODEL': 'gemini-3.8-flash'})
+    assert g.review_models() == ('gemini-3.8-flash', 'gemini-3.5-flash-lite')
 
 
 def test_free_tier_blocks_client_files(monkeypatch):

@@ -70,6 +70,8 @@ def strict_identity_checks(data, existing=()):
                     # Different writing systems are not a spelling error. No speculative
                     # transliteration and no identity deduction for a missing script bridge.
                     flag(doc,field,found,ref,"unreadable",scored=False)
+            elif field=="full_name" and doc.startswith('National ID') and len(found)>=20 and ' '.join(_name_parts(ref)).startswith(' '.join(_name_parts(found))):
+                pass  # An issued card that ran out of room for a long name; nobody can correct it.
             elif field=="full_name":
                 issue=name_issue(data.passport,found,doc)
                 if issue:

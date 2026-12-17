@@ -110,3 +110,25 @@ def test_stream_error_status_is_retried_like_a_normal_request(rpc):
     client = httpx.Client(transport=httpx.MockTransport(lambda request: replies.pop(0)))
     response, payload = gemini_gate.send(client, 'm', 'extraction', {}, 'k', stream=True, wait=lambda s: None)
     assert response.status_code == 200 and rpc.calls == 2
+
+
+DAILY = {'error': {'details': [{'@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                                'violations': [{'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'}]},
+                               {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '40s'}]}}
+
+
+def test_googles_daily_refusal_stops_at_once_and_is_remembered(rpc):
+    slept = []
+    with pytest.raises(gemini_gate.DailyLimitReached) as error:
+        gemini_gate.send(client_returning([httpx.Response(429, json=DAILY)]), 'm', 'extraction', {}, 'key', wait=slept.append)
+    assert slept == [] and rpc.calls == 1
+    # The local counter may still say requests are left; the next review must not try again today.
+    left = gemini_gate.requests_left('m')
+    assert left['left_today'] == 0 and left['resets_at'] == error.value.resets_at
+    assert gemini_gate.requests_left('other')['left_today'] == 20
+
+
+def test_daily_refusal_is_forgotten_after_the_reset():
+    from datetime import datetime, timedelta, timezone
+    gemini_gate._refused_until['m'] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    assert gemini_gate.requests_left('m')['left_today'] == 20

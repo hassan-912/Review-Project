@@ -26,6 +26,7 @@ class PassportInfo(BaseModel):
 class FlightInfo(BaseModel):
     """Fields extracted from the flight reservation."""
     departure_date: Optional[str] = Field(None, description="Outbound flight date YYYY-MM-DD")
+    arrival_date: Optional[str] = Field(None, description="Outbound landing date at the final destination YYYY-MM-DD; only when printed")
     return_date: Optional[str] = Field(None, description="Return flight date YYYY-MM-DD")
     departure_city: Optional[str] = None
     destination_city: Optional[str] = None
@@ -62,7 +63,7 @@ class InsuranceInfo(BaseModel):
         None,
         description=(
             "The PASSPORT number printed on the insurance policy in a field labeled "
-            "'Insured Passport No.' or 'Passport No.' — e.g. A35616219. "
+            "'Insured Passport No.' or 'Passport No.' — e.g. A12345678. "
             "Do NOT extract the 14-digit National ID / Civil ID number here."
         )
     )
@@ -368,8 +369,8 @@ def _parse_response(raw_text):
     return VisaDocumentExtraction.model_validate(json.loads(clean))
 
 
-def extract_documents(uploaded_files,cache=None,review_country=None):
+def extract_documents(uploaded_files,cache=None,review_country=None,read_hr_scans=True):
     """Extract supported uploads locally. No API key or remote model is used."""
     if not uploaded_files:raise ValueError('No documents were uploaded.')
     from local_extraction import extract_local_documents
-    return extract_local_documents(uploaded_files,cache=cache,review_country=review_country)
+    return extract_local_documents(uploaded_files,cache=cache,review_country=review_country,read_hr_scans=read_hr_scans)

@@ -164,3 +164,46 @@ app.render_report(st.session_state.test_result)
     assert len(ui.get('download_button'))==1
     # Provenance is preserved internally although the customer-facing panels are removed.
     assert result['extraction'].review_provenance['external_ai_requests']==0
+
+
+def _marks(png):
+    """Columns holding the red marker, as (first, last)."""
+    with Image.open(BytesIO(png)) as image:
+        image=image.convert('RGB')
+        columns=[x for x in range(image.width) if sum(r>140 and g<60 and b<60 for r,g,b in (image.getpixel((x,y)) for y in range(image.height)))>2]
+        return columns[0],columns[-1],image.width
+
+
+def test_only_the_wrong_word_of_a_name_is_marked():
+    raw=sample_pdf('Name : ALI OMAR HASSAN')
+    base=dict(source_file='x.pdf',page=1,field_name='insured_name',value='ALI OMAR HASSAN',text='Name : ALI OMAR HASSAN')
+    width=lambda **more:(lambda a,b,_:b-a)(*_marks(render_error_region(dict(base,**more),{'insurance':[('x.pdf',raw)]})[0]))
+    whole=width()
+    assert width(expected='ALI SAMIR HASSAN')<whole*.5
+    assert width(expected='ALI OMAR ADEL HASSAN')<whole*.25  # the gap where a word is missing
+
+
+def test_a_form_date_beside_a_long_label_is_marked_without_its_label():
+    with pymupdf.open() as document:
+        page=document.new_page(width=600,height=400)
+        page.insert_text((40,100),'Intended date of arrival of the first stay in the area :',fontsize=10)
+        page.insert_text((320,103),'20/01/2027',fontsize=10)
+        page.insert_text((320,300),'20/01/2027',fontsize=10)
+        raw=document.tobytes()
+    found=render_error_region(dict(source_file='x.pdf',page=1,field_name='intended_arrival',value='2027-01-20',
+        text='Intended date of arrival of the first stay in the area : 20/01/2027'),{'visa_form':[('x.pdf',raw)]})
+    first,last,width=_marks(found[0])
+    assert first>width*.5 and last-first<width*.15
+
+
+def test_a_value_on_a_scan_is_found_by_local_ocr(monkeypatch):
+    import offline_ocr
+    with pymupdf.open() as document:
+        page=document.new_page(width=600,height=400);page.draw_rect(pymupdf.Rect(10,10,590,390));raw=document.tobytes()
+    monkeypatch.setattr(offline_ocr,'pdf_words',lambda raw,page:[dict(text=text,line=0,region_normalized=[x,.5,x+.1,.55])
+        for text,x in (('Issued',.1),('04/07/2018',.3),('03/07/2025',.5))])
+    location=dict(source_file='x.pdf',page=1,field_name='passport_issue',value='2018-07-04',text='04/07/2018')
+    first,last,width=_marks(render_error_region(location,{'passport':[('x.pdf',raw)]})[0])
+    assert .25<first/width<.35 and .35<last/width<.45
+    monkeypatch.setattr(offline_ocr,'pdf_words',lambda raw,page:[])
+    assert render_error_region(location,{'passport':[('x.pdf',raw)]}) is None

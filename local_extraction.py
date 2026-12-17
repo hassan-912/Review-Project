@@ -28,7 +28,7 @@ PASS_MAP={'passport_number':'passport_number','full_name':'full_name','surname':
     'national_id_number':'national_id_number'}
 FLIGHT_MAP={'origin_city':'departure_city','destination_city':'destination_city',
     'outbound_departure_date':'departure_date','return_departure_date':'return_date',
-    'traveller_name':'passenger_name','outbound_arrival_time':'arrival_time','return_departure_time':'return_departure_time'}
+    'traveller_name':'passenger_name','outbound_arrival_date':'arrival_date','outbound_arrival_time':'arrival_time','return_departure_time':'return_departure_time'}
 HOTEL_MAP={'hotel_name':'hotel_name','check_in_date':'check_in_date','check_out_date':'check_out_date',
     'reserved_for':'guest_name','location':'city'}
 ID_MAP={'holder.full_name':'full_name','holder.full_id_number':'id_number','holder.issue_date':'issue_date','holder.expiry_date':'expiry_date'}
@@ -144,12 +144,22 @@ def _appointment_report(name,raw):
     return values if len({value.appointment_date for value in values})==1 else [AppointmentInfo(source_file=name)]
 
 
-def extract_local_documents(uploaded,cache=None,review_country=None):
+def extract_local_documents(uploaded,cache=None,review_country=None,read_hr_scans=True):
+    """read_hr_scans=False skips the slow OCR of scanned employment pages. Its values are always
+    provisional (no rule accepts them), so it is only needed when Gemini did not read the files."""
     data=VisaDocumentExtraction(extraction_mode='local')
     data.review_provenance={'factual_engine':'local_python_ocr','external_ai_requests':0,'sources':[]}
     collected={};hr_inputs=[]
+    import time as _time
+    spent={};clock=[_time.monotonic(),None]
+    def tick(label):
+        # Seconds per document type (no names or values) for the server's timing log.
+        now=_time.monotonic()
+        if clock[1]:spent[clock[1]]=round(spent.get(clock[1],0)+now-clock[0],1)
+        clock[:]=[now,label]
     for category,group in uploaded.items():
         for name,raw in group:
+            tick(category)
             if category in ('cover_letter','travel_plan'):
                 _unsupported(data,category,name,raw,'Cover-letter and travel-plan content requires manual review.')
                 continue
@@ -237,9 +247,12 @@ def extract_local_documents(uploaded,cache=None,review_country=None):
                 identity.update(national_id_number=obj.id_number,national_id_issue=obj.issue_date,national_id_expiry=obj.expiry_date)
                 identity['date_of_birth']=_value(report,'holder.date_of_birth')
             data.identity_evidence.append(IdentityEvidence(**identity))
+    tick('employment')
     if hr_inputs:
         try:
-            hr=cached_parse(cache,'hr-v2',hr_inputs,lambda:extract_hr_documents(hr_inputs))
+            version='hr-v2' if read_hr_scans is True else 'hr-v2/no-scans' if not read_hr_scans else 'hr-v2/only:'+'|'.join(sorted(read_hr_scans))
+            hr=cached_parse(cache,version,hr_inputs,
+                lambda:extract_hr_documents(hr_inputs,read_scans=read_hr_scans))
             data.local_hr=hr
             good=lambda key:_text(hr['values'].get(key)) if hr['fields'][key]['status'] in ('extracted','confirmed') else None
             approved=hr['values'].get('leave_approved') if hr['fields']['leave_approved']['status'] in ('extracted','confirmed') else None
@@ -270,6 +283,8 @@ def extract_local_documents(uploaded,cache=None,review_country=None):
         data.review_provenance['sources'].append(dict(source_file=record['source_file'],category=record['category'],
             sha256=sha256(original).hexdigest() if original is not None else None,
             parser=record.get('template_id','unsupported'),status=record['status']))
+    tick(None)
+    import logging;logging.getLogger('review_timing').warning('local reading by type (s): %s',spent)
     return data
 
 
@@ -346,7 +361,7 @@ def guard_local_issues(issues,data,uploaded):
         target=aliases.get(issue.field_name,(issue.field_name,))
         states=[record['target_states'][key] for record in related for key in target if key in record.get('target_states',{})]
         if states:uncertain=any(state not in good for state in states)
-        if category in ('passport','visa_form','flight','national_id') and len(related)>1 and not any(record['source_file'] in issue.document_name for record in related):
+        if category in ('passport','visa_form','flight','national_id','insurance') and len(related)>1 and not any(record['source_file'] in issue.document_name for record in related):
             uncertain=True
         if issue.field_name.startswith('hr.'):
             # HR checks already distinguish confirmed conflicts from provisional OCR.

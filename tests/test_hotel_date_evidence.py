@@ -33,9 +33,10 @@ def test_november_20_arrival_corrects_the_actual_checkin_and_never_the_cancellat
     issues=_check_date_alignment(data)
     assert len(issues)==1
     issue=issues[0]
-    assert (issue.field_name,issue.found_value,issue.expected_value)==('check_in_date','2026-11-21','2026-11-20')
+    # The hotel is the reference: the form's arrival is corrected to the real check-in.
+    assert (issue.field_name,issue.found_value,issue.expected_value)==('intended_arrival','2026-11-20','2026-11-21')
     attach_evidence(issues,data,{'hotel':[('hotel.pdf',raw)]})
-    location=issue.evidence[0]
+    location=issue.reference_evidence[0]
     assert location['page']==1 and location['text']=='Sat, 21 Nov'
     assert location['box'][1]>.3
     image=render_error_region(location,{'hotel':[('hotel.pdf',raw)]})

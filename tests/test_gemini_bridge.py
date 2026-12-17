@@ -30,7 +30,10 @@ def test_newest_passport_is_the_reference():
     data = apply(local_data(), [old, new])
     assert data.passport.passport_number == 'A22222222' and data.passport.full_name == 'ALI HASSAN'
     assert data.passport.passport_issue == '2024-02-01'
-    assert {row.source_file for row in data.identity_evidence} == {'old.jpg', 'new.jpg'}
+    # The two passports are never compared with each other.
+    assert {row.source_file for row in data.identity_evidence} == {'new.jpg'}
+    assert {row.source_file for row in data.evidence_locations} == {'new.jpg'}
+    assert not [issue for issue in run_validation(data) if 'old.jpg' in issue.document_name]
     assert not any('Multiple passport' in note for note in data.review_limitations)
 
 
@@ -151,3 +154,60 @@ def test_unreadable_pages_make_the_audit_partial():
     [audit] = apply(local_data(), [bank], {'bank.pdf': {4}}).document_audits
     assert audit.readability == 'partial' and audit.pages_read == [1, 2, 3]
     assert 'page(s) [4]' in audit.uncertainties[-1]
+
+
+POLICY = {'insured_name': 'ALI HASSAN', 'passport_number': 'A22222222', 'policy_number': 'P-100', 'valid_from': '01/01/2027',
+          'valid_until': '31/01/2027', 'coverage_amount': '30,000', 'currency': 'EUR'}
+
+
+def test_the_same_policy_found_in_two_uploads_is_one_policy():
+    partial = {key: POLICY[key] for key in ('insured_name', 'policy_number', 'coverage_amount', 'currency')}
+    data = apply(local_data(), [doc('insurance', partial, file_id='F1', filename='passport.pdf'),
+                                doc('insurance', POLICY, file_id='F2', filename='ins.pdf', category='insurance')])
+    assert data.insurance.valid_until == '2027-01-31' and data.insurance.coverage_amount_eur == 30000
+    assert not any('Multiple insurance' in note for note in data.review_limitations)
+
+
+def test_a_card_scanned_with_the_passport_never_hides_the_uploaded_policy():
+    card = doc('insurance', {**POLICY, 'policy_number': 'OLD-1', 'insured_name': 'ALI'}, file_id='F1', filename='old passport.pdf')
+    data = apply(local_data(), [card, doc('insurance', POLICY, file_id='F2', filename='ins.pdf', category='insurance')])
+    assert data.insurance.coverage_amount_eur == 30000 and data.insurance.policy_number == 'P100'
+    assert {row.source_file for row in data.identity_evidence} == {'ins.pdf'}
+    assert not any('Multiple insurance' in note for note in data.review_limitations)
+
+
+def test_a_contract_or_school_certificate_is_not_taken_for_a_hotel_or_hr_letter():
+    from gemini_extraction.validate import misfiled
+    paper = lambda kind, values, category='supporting': misfiled(doc(kind, values, category=category))
+    assert paper('hotel_booking', {'guest_name': 'ALI HASAN', 'check_out': '30/05/2020', 'total_price': '3,000,000'})
+    assert paper('hr_letter', {'employee_name': 'SARA ALI', 'employer_name': 'Example School'})
+    assert not paper('hotel_booking', {'check_in': '10/01/2027', 'check_out': '20/01/2027'})
+    assert not paper('hr_letter', {'employee_name': 'ALI', 'job_title': 'Engineer'})
+    assert not paper('hotel_booking', {'guest_name': 'ALI', 'check_out': '20/01/2027'}, 'hotel')
+
+
+def test_missing_cover_is_reported_only_when_the_policy_has_none():
+    def cover(values, low=()):
+        data = apply(local_data(), [*TRIP, doc('insurance', values, file_id='F9', filename='ins.pdf', category='insurance', low=low)])
+        issues = guard_local_issues(run_validation(data), data, {'insurance': [('ins.pdf', b'')], 'passport': [('p.pdf', b'')]})
+        return [issue.affects_score for issue in issues if issue.field_name == 'coverage_amount_eur']
+    assert cover(POLICY) == [] and cover(POLICY, low=('coverage_amount',)) == [False]
+    assert cover({key: value for key, value in POLICY.items() if key not in ('coverage_amount', 'currency')}) == [True]
+
+
+def test_the_issued_policy_accepts_a_short_name_but_shows_another_person():
+    def names(values):
+        data = apply(local_data(), [*TRIP, doc('insurance', {**POLICY, **values}, file_id='F9', filename='ins.pdf', category='insurance')])
+        return [issue for issue in run_validation(data) if issue.document_name.startswith('Travel Insurance')
+                and issue.field_name in ('full_name', 'applicant_name', 'passport_number')]
+    assert names({'insured_name': 'HASSAN'}) == []
+    other = names({'insured_name': 'OMAR SAMIR', 'passport_number': 'B99999999'})
+    assert other and all('cannot be edited' in issue.recommended_fix for issue in other)
+
+
+def test_different_or_conflicting_policies_still_need_a_person():
+    for change in ({'policy_number': 'P-200'}, {'valid_until': '28/02/2027'}):
+        data = apply(local_data(), [doc('insurance', POLICY, file_id='F1', filename='a.pdf', category='insurance'),
+                                    doc('insurance', {**POLICY, **change}, file_id='F2', filename='b.pdf', category='insurance')])
+        assert data.insurance.valid_until is None
+        assert any('Multiple insurance' in note for note in data.review_limitations)

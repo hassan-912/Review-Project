@@ -56,3 +56,16 @@ def test_report_without_values_has_no_client_data(tmp_path):
     assert json.loads((tmp_path / 'summary.json').read_text('utf-8'))['overall']['missing'] == 1
     write_report(summarize(results), results, tmp_path / 'private', include_values=True)
     assert 'HASSAN' in (tmp_path / 'private' / 'results.csv').read_text('utf-8-sig')
+
+
+def test_month_name_first_dates_are_unambiguous():
+    from extraction_eval import normalize
+    assert normalize('date', 'January 20, 2027') == normalize('date', 'Jan 20 2027') == '2027-01-20'
+    assert normalize('date', 'Foo 20, 2027') is None and normalize('date', 'January 32, 2027') is None
+
+
+def test_a_date_with_its_weekday_is_read_only_when_the_weekday_is_right():
+    from extraction_eval import normalize
+    for text in ('Wednesday 20 January 2027', 'Wednesday, January 20, 2027', 'Wed, 20 Jan 2027'):
+        assert normalize('date', text) == '2027-01-20'
+    assert normalize('date', 'Monday 20 January 2027') is None

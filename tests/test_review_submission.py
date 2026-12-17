@@ -195,7 +195,32 @@ def test_initial_gemini_review_shares_the_factual_review_quota_and_reruns_do_not
     ui.text_input(key='client_name').set_value('Synthetic Gemini submission')
     ui.button(key='run_review_submit').click().run()
     assert not ui.exception
-    submission.reserve.assert_called_once();runner.assert_called_once()
-    assert runner.call_args.args[-1]==submission.reserve.call_args.kwargs['request_id']
-    assert ui.session_state.review_result['narrative_review']['status']=='complete'
-    ui.run();runner.assert_called_once();submission.reserve.assert_called_once()
+    # The score is shown first; the narrative check runs below the report on the same attempt.
+    submission.reserve.assert_called_once();runner.assert_not_called()
+    result=ui.session_state.review_result
+    assert result['narrative_autorun'] is True
+    assert result['narrative_attempt_id']==submission.reserve.call_args.kwargs['request_id']
+    ui.run();submission.reserve.assert_called_once()
+
+
+def test_automatic_narrative_run_reuses_the_review_attempt(monkeypatch):
+    """The first run uses the factual attempt id (no new quota); a later retry reserves its own."""
+    import app
+    import narrative_reviewer.service as service
+    runner=Mock(return_value=dict(status='complete',findings=[],limitations=[]))
+    monkeypatch.setattr(service,'run_review',runner)
+    monkeypatch.setattr(app,'_refresh_actor',lambda force=False:accounts.Actor('u','e@example.com',True,'user'))
+    monkeypatch.setattr(accounts,'ensure_service_available',lambda:None)
+    reserve=Mock();monkeypatch.setattr(accounts,'reserve_review',reserve)
+    monkeypatch.setattr(accounts,'finish_attempt',Mock())
+    monkeypatch.setattr(app,'get_auth_client',lambda:object())
+    captured={}
+    import report_view
+    monkeypatch.setattr(report_view,'render_report_view',lambda result,lang,authorize,reason:captured.update(reason=reason))
+    app.st.session_state.supabase_session=object();app.st.session_state.lang='en'
+    result={'narrative_attempt_id':'first-attempt','client_name':'x','score':type('S',(),{'score':80})()}
+    app.render_report(result)
+    captured['reason']({'request_id':'p'})
+    assert runner.call_args.args[3]=='first-attempt';reserve.assert_not_called()
+    captured['reason']({'request_id':'p'})
+    reserve.assert_called_once();assert runner.call_args.args[3]==reserve.call_args.kwargs['request_id']
