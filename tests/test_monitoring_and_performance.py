@@ -88,8 +88,8 @@ app._refresh_actor()
     ui.session_state.supabase_session=SimpleNamespace(access_token='first',expires_at=time.time()+1000)
     ui.run();ui.run();ui.run()
     assert not ui.exception and verified.call_count==controls.call_count==1
-    ui.session_state.actor_snapshot=(0,'first',actor)
-    ui.session_state.service_snapshot=(0,controls.return_value)
+    ui.session_state.actor_snapshot=(time.monotonic()-10**6,'first',actor)
+    ui.session_state.service_snapshot=(time.monotonic()-10**6,controls.return_value)
     ui.run()
     assert verified.call_count==controls.call_count==2
     ui.session_state.supabase_session=SimpleNamespace(access_token='changed',expires_at=time.time()+1000)
