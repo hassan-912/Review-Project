@@ -33,8 +33,9 @@ def unread_essentials(status: dict | None) -> list[str]:
 
 
 def incomplete(status: dict | None) -> bool:
-    """Gemini should have read this client file but did not, or did not read a main document."""
-    return bool(status) and (status.get('status') in ('timeout', 'unavailable') or bool(unread_essentials(status)))
+    """Gemini should have read this client file but did not, or did not read a main document.
+    Only 'not_configured' (no key: the local-only setup) is a complete local review."""
+    return bool(status) and (status.get('status') not in ('completed', 'not_configured') or bool(unread_essentials(status)))
 
 
 def _status(status: str, model: str | None, **extra) -> dict:

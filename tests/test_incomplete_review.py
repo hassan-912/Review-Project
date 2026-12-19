@@ -20,7 +20,9 @@ def test_digital_documents_and_passport_travel_together_without_the_scans():
 @pytest.mark.parametrize('status,expected', [
     (None, False), (dict(status='completed', missed=['invoice.pdf'], essential_files=['p.pdf']), False),
     (dict(status='completed', missed=['p.pdf'], essential_files=['p.pdf']), True), (dict(status='timeout'), True),
-    (dict(status='not_configured'), False)])
+    (dict(status='not_configured'), False),
+    # Gemini was set up but did not read the file: the local reader alone misses most problems.
+    (dict(status='blocked_free_tier'), True), (dict(status='daily_limit'), True), (dict(status='not_ready'), True)])
 def test_a_review_without_a_main_document_is_incomplete(status, expected):
     assert incomplete(status) is expected
 

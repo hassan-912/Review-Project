@@ -22,7 +22,7 @@ import session_resume
 from accounts import AccountError
 from settings import setting
 from uploads import CATEGORIES, USA_CATEGORIES, files_hash, validate_uploads, category_order, upload_slot_order, upload_slot_category,UPLOAD_EXTENSIONS
-from theme import inject_theme
+from theme import hide_leftovers, inject_theme
 from recovery import recovery_tokens
 from monitoring import capture_error, initialize_monitoring
 
@@ -987,8 +987,11 @@ def _render_workspace(actor):
     if (isinstance(request,dict) and request['scope']==scope and request['lang']==st.session_state.lang
             and request['generation']==st.session_state.upload_generation):
         uploaded,client=request['uploaded_files'],request['client_name']
+        leftovers=st.empty()
+        hide_leftovers(leftovers)
         with st.spinner(t('review_starting'),show_time=True):
             run_review(uploaded,client)
+        leftovers.empty()
     render_held_review()
     result=st.session_state.review_result
     if result:

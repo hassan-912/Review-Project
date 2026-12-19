@@ -64,6 +64,22 @@ def direction_css(lang):
     return ".stMain {direction:ltr; text-align:left;}"
 
 
+# Streamlit removes the previous screen's elements only when a run finishes. A click while the
+# page is still redrawing (after a country change, for example) cuts that run short, so the old
+# layout stays faded on screen: a second Review button, another country's upload card.
+LEFTOVER_CSS = ('<style>[data-stale="true"]{display:none !important}'
+                '[class*="st-key-slot_"]:not(:has([data-stale="false"])){display:none !important}</style>'
+                # Style-only HTML is moved out of its slot and would outlive the review.
+                '<div hidden></div>')
+
+
+def hide_leftovers(slot):
+    """Call right before a long review, after everything above it has been redrawn: whatever is
+    still stale then belongs to an older screen. Empty the slot afterwards, so ordinary reruns
+    keep their usual fade."""
+    slot.html(LEFTOVER_CSS)
+
+
 def inject_theme(lang="en"):
     caption = json.dumps(t("choose_files", lang), ensure_ascii=False)
     st.html(f"<style>{FONTS}{_backdrops(lang)}{CSS}{direction_css(lang)}:root{{--upload-caption:{caption}}}</style>")
