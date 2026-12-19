@@ -43,15 +43,21 @@ def run_review(packet,client,session,attempt_id,*,on_status=None,brief=None):
         files=[{**file,'model':actual,'models_attempted':list(attempted),
                 'fallback_from':model,'fallback_reason':'quota_exhausted'} for file in files]
         accounts.finish_gemini_usage(event_id,actor.user_id,dict(model=actual,**rates,files=files))
+    priced=dict(cost_usd=0.0,cost_egp=0.0)
     def record(usage):
         nonlocal cost
         with lock:
-            # Two requests add up to one ledger row for this attempt.
+            # Two requests add up to one ledger row for this attempt, but each is
+            # priced at the model that produced it (advice and letter may differ).
+            usage=dict(usage);produced_by=usage.pop('model',None)
             for key,value in usage.items():
                 if key=='usage_known':saved_usage[key]=saved_usage.get(key,True) and value
                 elif value is not None:saved_usage[key]=(saved_usage.get(key) or 0)+value
                 else:saved_usage.setdefault(key,None)
-            cost=cost_snapshot(saved_usage,rates)
+            part=cost_snapshot(usage,{**rates,**pricing_snapshot(model=produced_by)} if produced_by else rates)
+            for key in priced:
+                priced[key]=None if priced[key] is None or part[key] is None else priced[key]+part[key]
+            cost=dict(priced) if saved_usage.get('usage_known') else dict(cost_usd=None,cost_egp=None)
             accounts.finish_gemini_usage(event_id,actor.user_id,{**saved_usage,**cost,
                 'files':allocate_files(files,saved_usage,cost)})
     try:

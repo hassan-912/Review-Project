@@ -211,3 +211,24 @@ def test_different_or_conflicting_policies_still_need_a_person():
                                     doc('insurance', {**POLICY, **change}, file_id='F2', filename='b.pdf', category='insurance')])
         assert data.insurance.valid_until is None
         assert any('Multiple insurance' in note for note in data.review_limitations)
+
+
+def _trip_to(destination):
+    flight = doc('flight_booking', {'passenger_name': 'ALI HASSAN', 'outbound_date': '10/01/2027', 'return_date': '20/01/2027',
+                                    'outbound_to': destination}, file_id='F3', filename='flight.pdf', category='flight')
+    return apply(local_data(), [TRIP[0], TRIP[1], flight, TRIP[3]])
+
+
+def test_flight_destination_printed_as_airport_is_read_as_its_city():
+    """Booking sites print 'CDG' or 'Charles De Gaulle Intl Airport, Paris': that is Paris, not an unknown city."""
+    for printed, city in (('Charles De Gaulle Intl Airport, Paris', 'Paris'), ('CDG', 'Paris'), ('MAD', 'Madrid'),
+                          ('Adolfo Suárez Madrid-Barajas', 'Madrid')):
+        data = _trip_to(printed)
+        assert city in data.travel_cities, printed
+        assert not [issue for issue in run_validation(data) if issue.message_key.startswith('city.')], printed
+
+
+def test_flight_destination_outside_schengen_is_still_reported():
+    """The airport mapping must not hide a real problem: an unknown or non-Schengen destination stays visible."""
+    data = _trip_to('LHR')
+    assert [issue for issue in run_validation(data) if issue.message_key.startswith('city.')]

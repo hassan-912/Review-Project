@@ -35,6 +35,18 @@ KEY_MAP: dict[str, tuple[str, dict[str, str]]] = {
 }
 
 
+# Flight bookings often print only the airport. A code alone, or an airport name without its city, maps here.
+_AIRPORTS = {'CDG': 'paris', 'ORY': 'paris', 'BVA': 'paris', 'charles de gaulle': 'paris', 'orly': 'paris',
+             'FRA': 'frankfurt', 'MUC': 'munich', 'BER': 'berlin', 'HAM': 'hamburg', 'DUS': 'dusseldorf',
+             'AMS': 'amsterdam', 'schiphol': 'amsterdam', 'MAD': 'madrid', 'barajas': 'madrid', 'BCN': 'barcelona',
+             'FCO': 'rome', 'fiumicino': 'rome', 'CIA': 'rome', 'MXP': 'milan', 'malpensa': 'milan', 'LIN': 'milan',
+             'VCE': 'venice', 'NAP': 'naples', 'VIE': 'vienna', 'BRU': 'brussels', 'zaventem': 'brussels',
+             'ATH': 'athens', 'LIS': 'lisbon', 'OPO': 'porto', 'ZRH': 'zurich', 'GVA': 'geneva', 'CPH': 'copenhagen',
+             'ARN': 'stockholm', 'OSL': 'oslo', 'HEL': 'helsinki', 'PRG': 'prague', 'WAW': 'warsaw', 'BUD': 'budapest',
+             'NCE': 'nice', 'MRS': 'marseille', 'LYS': 'lyon', 'AGP': 'malaga', 'PMI': 'palma', 'MLA': 'valletta',
+             'KEF': 'reykjavik'}
+
+
 def resolve_city(location: str | None, keep_unknown: bool = False) -> str | None:
     """Exactly one known Schengen city named in the text, title-cased (same rule as local_extraction).
 
@@ -42,7 +54,12 @@ def resolve_city(location: str | None, keep_unknown: bool = False) -> str | None
     unknown/non-Schengen city check can still see it.
     """
     from validator import _SCHENGEN_CITIES
-    cities = [city for city in _SCHENGEN_CITIES if re.search(r'\b' + re.escape(city) + r'\b', location or '', re.I)]
+    text = (location or '').strip()
+    airport = _AIRPORTS.get(text.upper()) if re.fullmatch(r'[A-Za-z]{3}', text) else next(
+        (city for name, city in _AIRPORTS.items() if not name.isupper() and re.search(r'\b' + name + r'\b', text, re.I)), None)
+    if airport and airport in _SCHENGEN_CITIES and not re.search(r'\b' + airport + r'\b', text, re.I):
+        text = f'{text} {airport}'
+    cities = [city for city in _SCHENGEN_CITIES if re.search(r'\b' + re.escape(city) + r'\b', text, re.I)]
     if len(cities) == 1:
         return cities[0].title()
     return (location or None) if keep_unknown else None

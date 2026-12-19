@@ -324,7 +324,7 @@ def advise(brief: dict, usage_sink, transport=None, on_wait=None) -> dict:
                     continue
                 if cut := bool(payload.get('_cut')) and index < len(models) + 1:
                     if payload.get('usageMetadata'):
-                        usage_sink(provider_usage(payload['usageMetadata']))
+                        usage_sink({**provider_usage(payload['usageMetadata']), 'model': model})
                     continue
                 if response.status_code in (429, 500, 503) and not payload.get('usageMetadata'):
                     continue
@@ -333,7 +333,7 @@ def advise(brief: dict, usage_sink, transport=None, on_wait=None) -> dict:
         response = None
     if response is None:
         raise ValueError('Gemini request unavailable')  # never carries the request, which holds the API key
-    usage_sink(provider_usage(payload.get('usageMetadata', {})))
+    usage_sink({**provider_usage(payload.get('usageMetadata', {})), 'model': model})
     candidates = payload.get('candidates') or []
     if response.status_code != 200 or len(candidates) != 1 or candidates[0].get('finishReason') != 'STOP':
         raise ValueError('Gemini advice did not finish')

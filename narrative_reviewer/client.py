@@ -50,7 +50,7 @@ def review_gemini(packet,usage_sink,transport=None,before_model=None,on_status=N
                     continue
                 usage=provider_usage(payload.get('usageMetadata',{}))
                 # Persist usage even if output validation or access later fails.
-                usage_sink(usage)
+                usage_sink({**usage,'model':model})
                 if response.status_code!=200:raise ValueError('Gemini request unavailable')
                 break
     except (httpx.HTTPError,json.JSONDecodeError,gemini_gate.GateTimeout):

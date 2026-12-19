@@ -57,7 +57,7 @@ def test_empty_ledger_still_has_working_cost_calculator_without_gemini(monkeypat
     assert not ui.exception
     assert next(m for m in ui.metric if m.label==t('cost_estimated_egp',lang)).value=='0.0938'
     # With no requests there is nothing to average, so no usage numbers are shown at all.
-    assert len(ui.metric)==2 and any(i.value==t('cost_empty',lang) for i in ui.info)
+    assert len(ui.metric)==3 and any(i.value==t('cost_empty',lang) for i in ui.info)
     ui.number_input(key='cost_estimate_input').set_value(2000).run()
     assert not ui.exception
     assert next(m for m in ui.metric if m.label==t('cost_estimated_egp',lang)).value=='0.1313'

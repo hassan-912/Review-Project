@@ -34,7 +34,7 @@ def submission(monkeypatch,complete_extraction):
     reserve=Mock();monkeypatch.setattr(accounts,'reserve_review',reserve)
     monkeypatch.setattr(accounts,'finish_attempt',Mock())
     monkeypatch.setattr(accounts,'log_review',Mock())
-    monkeypatch.setattr(settings,'setting',lambda key:'test' if key.startswith('SUPABASE_') else None)
+    monkeypatch.setattr(settings,'setting',lambda key,default=None:'test' if key.startswith('SUPABASE_') else default)
     monkeypatch.setattr(recovery,'recovery_tokens',lambda:None)
     pipeline=Mock(return_value=dict(extraction=complete_extraction,issues=[],score=calculate_score([]),writing={}))
     monkeypatch.setattr(review_pipeline,'review_documents',pipeline)
@@ -117,7 +117,7 @@ def test_empty_submit_is_validated_without_spending_a_review_attempt(submission)
 
 
 def test_first_click_includes_both_spain_upload_slots_and_other_supporting_documents(submission):
-    ui=submission.ui;ui.run();submission.add_files()
+    ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
     expected=set()
     for slot in ('national_id_translation','bank_declaration','supporting'):
         name=slot+'.pdf';raw=pdf_bytes('Synthetic document for '+slot)
@@ -161,7 +161,7 @@ def test_additional_schengen_country_submits_once_and_labels_its_own_report(subm
 
 
 def test_revoked_approval_is_checked_again_after_warm_page_load(submission,monkeypatch):
-    ui=submission.ui;ui.run();submission.add_files()
+    ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
     monkeypatch.setattr(accounts,'verified_actor',lambda *a,**kw:
         accounts.Actor('test','reviewer@example.com',False,'user'))
     ui.text_input(key='client_name').set_value('Synthetic revoked user')
@@ -173,7 +173,7 @@ def test_revoked_approval_is_checked_again_after_warm_page_load(submission,monke
 
 
 def test_live_maintenance_check_blocks_review_with_cached_page_status(submission,monkeypatch):
-    ui=submission.ui;ui.run();submission.add_files()
+    ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
     monkeypatch.setattr(accounts,'ensure_service_available',Mock(side_effect=accounts.AccountError('maintenance_message')))
     ui.text_input(key='client_name').set_value('Synthetic maintenance test')
     ui.button(key='run_review_submit').click().run()
@@ -191,7 +191,7 @@ def test_initial_gemini_review_shares_the_factual_review_quota_and_reruns_do_not
     submission.pipeline.return_value['narrative_requested']=True
     # Keep rendering out of this orchestration test; its source-aware UI is tested separately.
     monkeypatch.setattr(narrative_ui,'render_narrative_review',lambda *args:None)
-    ui=submission.ui;ui.run();submission.add_files()
+    ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
     ui.text_input(key='client_name').set_value('Synthetic Gemini submission')
     ui.button(key='run_review_submit').click().run()
     assert not ui.exception
@@ -224,3 +224,17 @@ def test_automatic_narrative_run_reuses_the_review_attempt(monkeypatch):
     assert runner.call_args.args[3]=='first-attempt';reserve.assert_not_called()
     captured['reason']({'request_id':'p'})
     reserve.assert_called_once();assert runner.call_args.args[3]==reserve.call_args.kwargs['request_id']
+
+
+def test_a_failed_final_status_update_is_reported_not_swallowed(submission,monkeypatch):
+    """If the review breaks and the attempt cannot be closed either, monitoring must see it."""
+    import monitoring
+    reported=[]
+    monkeypatch.setattr(monitoring,'capture_error',lambda error,operation:reported.append((type(error).__name__,operation)) or 'ref')
+    submission.pipeline.side_effect=RuntimeError('synthetic review failure')
+    monkeypatch.setattr(accounts,'finish_attempt',Mock(side_effect=ConnectionError('synthetic outage')))
+    ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
+    ui.text_input(key='client_name').set_value('Synthetic client')
+    ui.button(key='run_review_submit').click().run()
+    assert not ui.exception
+    assert ('ConnectionError','review_attempt_close') in reported

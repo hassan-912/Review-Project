@@ -342,7 +342,7 @@ def _summaries(data: VisaDocumentExtraction, by_type: dict[str, list[CheckedDocu
                       for name, (claim, role) in mapping.items() if name in doc.fields]
             data.supporting_documents.append(SupportingDocument(source_file=doc.filename,
                 document_type=doc_type.replace('_', ' '), summary='Read by Gemini; values checked locally.', claims=claims))
-    summarize_stays(data, [data.flight.destination_city])
+    summarize_stays(data, [resolve_city(data.flight.destination_city, keep_unknown=True)])
 
 
 def _coverage_eur(data: VisaDocumentExtraction, doc: CheckedDocument) -> float | None:

@@ -19,8 +19,9 @@ from uploads import category_order
 
 CAIRO = ZoneInfo('Africa/Cairo')
 SNAPSHOT_SECONDS = 30
-# A browser closed mid-review leaves its attempt "running" for ever; no review takes this long.
-STALLED_AFTER = timedelta(minutes=30)
+# One cutoff with the clean-up in accounts.close_stale_attempts, so both agree on what is stalled.
+from time_budget import attempt_max_age
+STALLED_AFTER = attempt_max_age()
 CHART_DAYS = 14
 ROLES = ('user', 'admin', 'super_admin')
 

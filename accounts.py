@@ -1,6 +1,7 @@
 """Isolated browser sessions and server-only, explicitly authorised database access."""
 from __future__ import annotations
 
+import logging
 import re
 import time
 import uuid
@@ -244,10 +245,26 @@ def restore_session(client, access_token, refresh_token):
     raise failure or AccountError("session_expired")
 
 
+def close_stale_attempts(now=None):
+    """Close attempts left 'running' by a review whose process died (restart, redeploy, crash,
+    out of memory): its own clean-up never ran. A saved score means the review did finish."""
+    from time_budget import attempt_max_age
+    cutoff=((now or datetime.now(timezone.utc))-attempt_max_age()).isoformat()
+    table=admin_client().table("review_attempts")
+    done=table.update({"status":"completed"}).eq("status","running").lt("requested_at",cutoff).not_.is_("score","null").execute().data or []
+    lost=table.update({"status":"failed"}).eq("status","running").lt("requested_at",cutoff).is_("score","null").execute().data or []
+    return len(done)+len(lost)
+
+
 def reserve_review(client, session, request_id=None, client_name=""):
     actor = verified_actor(client, session)
     try:
         ensure_service_available()
+        try:
+            # A stale 'running' row also keeps its Gemini allowance open, so close those first.
+            close_stale_attempts()
+        except Exception:
+            logging.getLogger(__name__).warning("Stale attempt clean-up unavailable")
         if actor.unlimited_reviews:
             # The role comes from the live server-verified profile, never session
             # claims or UI state. A real ledger row is still required for history,

@@ -43,3 +43,10 @@ def wait(future, budget: float):
 def run_within(work, budget: float):
     """Return work() or raise TimeoutError after `budget` seconds. A late result is dropped by the caller."""
     return wait(start(work), budget)
+
+
+def attempt_max_age():
+    """Longest time a review attempt may stay 'running'. The slowest saved review took about
+    16 minutes plus up to 4 minutes for the letter check; past this its process is gone."""
+    from datetime import timedelta
+    return timedelta(minutes=budget_s('REVIEW_ATTEMPT_MAX_MINUTES', 30, minimum=30))

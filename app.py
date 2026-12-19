@@ -611,7 +611,9 @@ def run_review(uploaded_files,client_name,force_refresh=False):
         if attempt_id and not attempt_finished:
             try:
                 accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,attempt_id,attempt_score)
-            except Exception:
+            except Exception as exc:
+                # Otherwise the attempt stays 'running' with no trace of why (monitoring scrubs details).
+                capture_error(exc,'review_attempt_close')
                 logger.warning("Attempt status update unavailable")
         skeleton.empty()
 

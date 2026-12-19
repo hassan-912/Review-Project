@@ -111,6 +111,32 @@ render_cost_dashboard(object(),object(),st.session_state.lang)
 """)
     ui.session_state.lang=lang;ui.run()
     assert not ui.exception
-    assert len(ui.metric)==12 and len(ui.dataframe)==4
+    assert len(ui.metric)==16 and len(ui.dataframe)==6
     assert any('0.0656'==item.value for item in ui.metric)
     assert read.call_count==1
+
+
+def test_each_part_is_priced_at_the_model_that_produced_it(monkeypatch):
+    """Advice on Flash and a letter that fell back to Flash-Lite share one ledger row:
+    pricing everything at Flash-Lite would understate the bill."""
+    service,reserve,save,check=setup_service(monkeypatch)
+    check.return_value=reserve.return_value
+    monkeypatch.setattr(service,'configured_model',lambda:'gemini-3.6-flash')
+    when=datetime(2026,12,18,tzinfo=timezone.utc)
+    real=usage.pricing_snapshot
+    monkeypatch.setattr(service,'pricing_snapshot',lambda now=None,model='gemini-3.6-flash':real(when,model))
+    tokens=dict(promptTokenCount=1000000,candidatesTokenCount=0)
+    def letter(packet,sink,before_model=None,**kwargs):
+        before_model('gemini-3.6-flash',0);before_model('gemini-3.5-flash-lite',1)
+        sink({**usage.provider_usage(tokens),'model':'gemini-3.5-flash-lite'})
+        return dict(findings=[],limitations=[],status='complete')
+    def advice(brief,sink):
+        sink({**usage.provider_usage(tokens),'model':'gemini-3.6-flash'})
+        return dict(items=[])
+    monkeypatch.setattr(service,'review_gemini',letter)
+    monkeypatch.setattr(service,'advise',advice)
+    service.run_review({},object(),object(),'review-id',brief=dict(language='en'))
+    values=save.call_args.args[-1]
+    # 1M input tokens on Flash (0.75) + 1M on Flash-Lite (0.30) before 1 January.
+    assert values['cost_usd']==pytest.approx(1.05)
+    assert values['input_tokens']==2000000 and 'model' not in values
