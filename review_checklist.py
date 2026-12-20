@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from truth_schema import SLOT_DOC_TYPES
-from uploads import CATEGORIES, USA_CATEGORIES
+from uploads import BUSINESS_UPLOAD_SLOTS, CATEGORIES, USA_CATEGORIES
 
 READ = ('extracted', 'confirmed')
 _NAMES = {'surname', 'given_names', 'full_name', 'applicant_name', 'passenger_name', 'guest_name', 'insured_name',
@@ -66,6 +66,7 @@ def _original_name(name: str) -> str:
 
 def _documents(result):
     from validator import employment_applies
+    cards = CATEGORIES + (BUSINESS_UPLOAD_SLOTS if result.get('trip_type') == 'business' else ())
     found, kinds = {}, set()
     for record, kind, fields in _records(result['extraction']):
         if fields:
@@ -76,12 +77,12 @@ def _documents(result):
     for slot, files in (result.get('source_files') or {}).items():
         for name, _ in files:
             # Grouped by what the paper is, even when it was uploaded in another box.
-            category = found.get(name) if found.get(name) in CATEGORIES else slot
+            category = found.get(name) if found.get(name) in cards else slot
             groups.setdefault(category, []).append((_original_name(name), 'reviewed' if name in found else 'not_read'))
-    missing = [category for category in CATEGORIES if category not in groups and category != 'supporting'
+    missing = [category for category in cards if category not in groups and category != 'supporting'
                and not {category, *SLOT_DOC_TYPES[category][:1]} & kinds
                and (category != 'employment' or employment_applies(result['extraction']))]
-    return [dict(category=category, files=groups[category]) for category in CATEGORIES if category in groups], missing
+    return [dict(category=category, files=groups[category]) for category in cards if category in groups], missing
 
 
 def _schengen_checks(result):

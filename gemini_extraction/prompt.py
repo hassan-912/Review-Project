@@ -19,6 +19,10 @@ CLASSIFICATION RULES — read the actual content, not the upload slot:
   Look for: "Dear Sir/Madam", "Embassy", "Consulate", trip purpose, personal narrative, signature.
 - A bank statement has account numbers, transaction rows, balances and period dates.
 - A travel plan/itinerary lists dated day-by-day activities, cities and logistics.
+- A business_invitation is written by a company ABROAD (the host) inviting the applicant for meetings,
+  training, a fair or a contract. A company_statement is written by the applicant's OWN employer at home,
+  sending them on the trip. An HR letter that only confirms the job and leave, without sending the
+  applicant on business, is an hr_letter. A personal letter to the consulate is a motivation_letter.
 - When a single file contains documents for MULTIPLE travellers (a family/group application),
   return separate document entries per person where possible (e.g. separate passport entries).
   For shared documents (one hotel booking, one travel plan), return one entry but note all
@@ -62,7 +66,18 @@ Rules for every value:
   letter's writing date or signature date as arrival or departure.
 - Motivation letters and travel plans: hotel_name is the hotel named for the stay during THIS trip, exactly as
   written there. Never the home address or a hotel where the applicant lives now, and never copied from a booking.
+- Business letters: visit_start and visit_end are the dates of the visit itself. Do NOT use the letter's issue
+  or signature date for them; that is letter_date. cost_bearer is who pays for travel and stay, copied as
+  written (for example "all costs are covered by the applicant's employer"). company_city and company_country
+  are where the inviting company is. Set stamp_visible and signature_visible to true or false for both letters.
 - National ID numbers and passport numbers are different fields; never copy one into the other.
+- Application forms: marital_status and travel_purpose are checkboxes. Give the label of the ticked box
+  (for example "Married", "Tourism"). A box with an X, a tick or a filled square is ticked. Look at every box
+  closely before deciding none is ticked; if you still cannot tell, set legible=false.
+- Passports: take every passport value from the DATA page (the page with the photo and the two MRZ lines),
+  never from an insurance card, ticket or other document in the same file.
+- Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩): read each digit separately and copy it as printed. If one digit is unclear,
+  set legible=false; never complete a date from what seems likely.
 
 Every file you were sent must appear at least once, in documents or in unreadable. Never return both lists empty.
 If a file is none of the document types above (a school or university certificate, a property contract, a vehicle licence, an invoice, a photo),

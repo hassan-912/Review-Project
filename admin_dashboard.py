@@ -13,8 +13,9 @@ import pandas as pd
 import streamlit as st
 
 import accounts
+import feedback  # noqa: F401  (registers the shared feedback strings)
 from accounts import AccountError, MAX_DAILY_REVIEWS
-from i18n import STRINGS, t
+from i18n import ISSUE_AR, STRINGS, _add, field_label, t
 from uploads import category_order
 
 CAIRO = ZoneInfo('Africa/Cairo')
@@ -24,6 +25,41 @@ from time_budget import attempt_max_age
 STALLED_AFTER = attempt_max_age()
 CHART_DAYS = 14
 ROLES = ('user', 'admin', 'super_admin')
+MISTAKE_DAYS = 30
+MISTAKE_MIN = 2  # a mistake seen once is not yet a pattern
+MISTAKE_TOP = 8
+
+_add('common_mistakes', 'Most common mistakes', 'أكثر الأخطاء تكراراً')
+_add('common_mistakes_note', 'Problems found in more than one review in the last {days} days, out of {reviews} reviews with saved results.',
+     'المشكلات التي ظهرت في أكثر من مراجعة خلال آخر {days} يوماً، من أصل {reviews} مراجعة محفوظة النتائج.')
+_add('common_mistakes_none', 'No problem has repeated yet in the last {days} days.', 'لم تتكرر أي مشكلة بعد خلال آخر {days} يوماً.')
+_add('common_mistakes_waiting', 'Reviews finished from now on will be counted here. Older reviews did not save their problems.',
+     'ستُحتسب هنا المراجعات التي تنتهي من الآن. المراجعات السابقة لم تحفظ مشكلاتها.')
+_add('common_mistakes_count', '{count} reviews', '{count} مراجعات')
+_add('admin_feedback', 'Team feedback', 'آراء الفريق')
+_add('feedback_rates', 'False alarms per check', 'الإنذارات الخاطئة لكل فحص')
+_add('feedback_rates_note', 'Team votes in the last {days} days. Each person counts once per check in a review (their latest vote).',
+     'أصوات الفريق خلال آخر {days} يوماً. يُحتسب كل شخص مرة واحدة لكل فحص في المراجعة (آخر صوت له).')
+_add('feedback_rates_none', 'No votes yet in the last {days} days.', 'لا توجد أصوات بعد خلال آخر {days} يوماً.')
+_add('feedback_check', 'Check', 'الفحص')
+_add('feedback_source', 'Found by', 'اكتشفه')
+_add('feedback_source_rule', 'Rule', 'قاعدة')
+_add('feedback_source_ai', 'AI', 'الذكاء الاصطناعي')
+_add('feedback_rate', 'False-alarm rate', 'نسبة الإنذار الخاطئ')
+_add('feedback_notes', 'Notes to turn into examples', 'ملاحظات لتحويلها إلى أمثلة')
+_add('feedback_notes_note', 'Write a short example with every client detail removed (names, passport numbers, dates, amounts). Approved examples are sent to the AI reader with each review.',
+     'اكتب مثالاً قصيراً بعد حذف كل بيانات العميل (الأسماء وأرقام الجوازات والتواريخ والمبالغ). الأمثلة المعتمدة تُرسل إلى قارئ الذكاء الاصطناعي مع كل مراجعة.')
+_add('feedback_notes_none', 'No new notes from the team.', 'لا توجد ملاحظات جديدة من الفريق.')
+_add('feedback_missed', 'Missed', 'لم يُكتشف')
+_add('feedback_example', 'Example without client details', 'مثال بدون بيانات العميل')
+_add('feedback_approve', 'Approve example', 'اعتماد المثال')
+_add('feedback_approved', 'Approved examples ({count})', 'الأمثلة المعتمدة ({count})')
+_add('feedback_remove', 'Remove from AI', 'إزالة من الذكاء الاصطناعي')
+_add('feedback_unavailable', 'Team feedback is not available yet. The review_feedback table may not be added.',
+     'آراء الفريق غير متاحة بعد. ربما لم يُضف جدول review_feedback.')
+_add('example_invalid', 'Write an example of 10 to 600 characters.', 'اكتب مثالاً من 10 إلى 600 حرف.')
+_add('example_saved', 'Example saved.', 'تم حفظ المثال.')
+FEEDBACK_DAYS = 30
 
 
 def country_name(code):
@@ -67,7 +103,9 @@ def review_rows(attempts, logs, now=None):
         rows.append(dict(client=client, when=stamp, status=status,
             country=min(later)[1] if later and status == 'completed' else '',
             person=attempt.get('submitted_username') or attempt.get('submitted_by') or '',
-            score=float(attempt['score']) if attempt.get('score') is not None else None))
+            score=float(attempt['score']) if attempt.get('score') is not None else None,
+            # None: saved before problems were recorded. Codes only: never names, values or document text.
+            issue_codes=list(attempt['issue_codes']) if status == 'completed' and attempt.get('issue_codes') is not None else None))
     return sorted(rows, key=lambda row: row['when'], reverse=True)
 
 
@@ -82,6 +120,39 @@ def overview_numbers(rows, now=None):
         unfinished=sum(row['status'] in ('failed', 'stopped') for row in week),
         average=sum(scores) / len(scores) if scores else None,
         daily=[(day, sum(row['when'].date() == day for row in rows)) for day in days])
+
+
+def mistake_label(code, lang):
+    """A readable name for a stored 'message_key:field' code. Similar checks on one field share a name."""
+    key, _, field = code.partition(':')
+    if field and 'field_' + field in STRINGS:
+        return field_label(field, lang)
+    if lang == 'ar' and key in ISSUE_AR:
+        return ISSUE_AR[key].split('.')[0]
+    return (field or key).replace('_', ' ').replace('.', ' · ').strip().capitalize()
+
+
+def common_mistakes(rows, lang, now=None, days=MISTAKE_DAYS, minimum=MISTAKE_MIN, top=MISTAKE_TOP):
+    """(label, reviews) for the problems found in at least ``minimum`` reviews, most frequent first, and the
+    number of reviews in the period that saved their problems. A review counts once per label."""
+    today = (now or datetime.now(CAIRO)).date()
+    saved = [row for row in rows if row.get('issue_codes') is not None and (today - row['when'].date()).days < days]
+    counts = {}
+    for row in saved:
+        for label in {mistake_label(code, lang) for code in row['issue_codes']}:
+            counts[label] = counts.get(label, 0) + 1
+    ranked = sorted(((label, count) for label, count in counts.items() if count >= minimum), key=lambda item: (-item[1], item[0]))
+    return ranked[:top], len(saved)
+
+
+def mistakes_html(ranked):
+    if not ranked:
+        return ''
+    most = ranked[0][1]
+    return '<ul class="usage mistakes">' + ''.join(
+        f'<li><span class="usage-name">{escape(label)}</span>'
+        f'<span class="usage-track" aria-hidden="true"><span style="inline-size:{round(100 * count / most)}%"></span></span>'
+        f'<span class="usage-count">{escape(t("common_mistakes_count", count=count))}</span></li>' for label, count in ranked) + '</ul>'
 
 
 def _snapshot(client, session):
@@ -111,7 +182,7 @@ def render(client, session, actor, controls, upload_order):
         state = controls()
     except AccountError:
         st.error(t('service_unavailable')); return
-    sections = ['admin_overview', 'admin_team', 'admin_reviews', 'admin_costs'] + (['admin_settings'] if is_super else [])
+    sections = ['admin_overview', 'admin_team', 'admin_reviews', 'admin_feedback', 'admin_costs'] + (['admin_settings'] if is_super else [])
     if st.session_state.get('admin_section') not in sections:
         st.session_state.admin_section = sections[0]
     with st.container(horizontal=True, horizontal_alignment='distribute', vertical_alignment='center', key='admin_bar'):
@@ -126,6 +197,8 @@ def render(client, session, actor, controls, upload_order):
         render_cost_dashboard(client, session, st.session_state.lang); return
     if section == 'admin_settings':
         render_settings(client, session, state, upload_order); return
+    if section == 'admin_feedback':
+        render_feedback_section(client, session); return
     try:
         profiles, rows = _snapshot(client, session)
     except Exception:
@@ -189,6 +262,16 @@ def render_overview(profiles, rows):
         st.subheader(t('usage_title'))
         usage = usage_html(profiles, _used_today(rows))
         st.html(usage) if usage else st.info(t('team_empty'))
+    with st.container(border=True, key='card_admin_mistakes'):
+        st.subheader(t('common_mistakes'))
+        ranked, saved = common_mistakes(rows, st.session_state.lang)
+        if not saved:
+            st.caption(t('common_mistakes_waiting'))
+        elif not ranked:
+            st.caption(t('common_mistakes_none', days=MISTAKE_DAYS))
+        else:
+            st.caption(t('common_mistakes_note', days=MISTAKE_DAYS, reviews=saved))
+            st.html(mistakes_html(ranked))
     st.subheader(t('recent_reviews'))
     _review_table(rows[:8])
 
@@ -340,6 +423,108 @@ def render_reviews(rows):
     if shown:
         export.download_button(t('export_csv'), reviews_csv(shown), file_name='MG-reviews.csv', mime='text/csv',
             icon=':material/download:', width='stretch', key='reviews_csv', on_click='ignore')
+
+
+# ---------------------------------------------------------------- team feedback
+
+def feedback_label(code, lang):
+    key, _, document = code.partition(':')
+    if key == 'missed':
+        return t('doc_' + document, lang) if 'doc_' + document in STRINGS else document
+    if key.startswith('ai.'):
+        # 'ai.<finding code>:<section>' from the AI reader: name both, so its checks on one document stay apart.
+        where = t('doc_' + document, lang) if 'doc_' + document in STRINGS else document.replace('_', ' ')
+        return f"{key[3:].replace('_', ' ').capitalize()} · {where}"
+    return mistake_label(code, lang)
+
+
+def feedback_rates(rows, now=None, days=FEEDBACK_DAYS):
+    """Per check and source: Correct and False alarm counts and the false-alarm rate, worst first.
+    Only each person's latest vote on a check in one review counts, so a changed mind is not counted twice."""
+    now = now or datetime.now(CAIRO)
+    latest = {}
+    for row in sorted(rows, key=lambda row: row.get('created_at') or ''):
+        stamp = _when(row.get('created_at'))
+        if row.get('verdict') in ('correct', 'false_alarm') and stamp and now - stamp < timedelta(days=days):
+            latest[(row.get('request_id'), row['rule_code'], row.get('source'), row.get('created_by'))] = row['verdict']
+    counts = {}
+    for (_, code, source, _), verdict in latest.items():
+        item = counts.setdefault((code, source), dict(code=code, source=source, correct=0, false_alarm=0))
+        item[verdict] += 1
+    for item in counts.values():
+        item['rate'] = item['false_alarm'] / (item['correct'] + item['false_alarm'])
+    return sorted(counts.values(), key=lambda item: (-item['rate'], -item['false_alarm'], item['code']))
+
+
+def feedback_notes(rows):
+    """Notes still waiting for an example (newest first), and the approved examples."""
+    waiting = [row for row in rows if not row.get('example_approved') and ((row.get('note') or '').strip() or row.get('verdict') == 'missed')]
+    return waiting, [row for row in rows if row.get('example_approved')]
+
+
+def render_feedback_section(client, session):
+    lang = st.session_state.lang
+    try:
+        rows = accounts.list_feedback(client, session, days=365)
+    except AccountError as exc:
+        st.error(t(str(exc))); return
+    except Exception:
+        st.info(t('feedback_unavailable')); return
+    with st.container(border=True, key='card_admin_feedback_rates'):
+        st.subheader(t('feedback_rates'))
+        rates = feedback_rates(rows)
+        if not rates:
+            st.caption(t('feedback_rates_none', days=FEEDBACK_DAYS))
+        else:
+            st.caption(t('feedback_rates_note', days=FEEDBACK_DAYS))
+            labels = dict(check=t('feedback_check'), source=t('feedback_source'), correct=t('feedback_correct'),
+                          false_alarm=t('feedback_false_alarm'), rate=t('feedback_rate'))
+            order = list(labels)[::-1] if lang == 'ar' else list(labels)
+            values = lambda item: dict(check=feedback_label(item['code'], lang), source=t('feedback_source_' + item['source']),
+                                       correct=item['correct'], false_alarm=item['false_alarm'], rate=item['rate'] * 100)
+            st.dataframe([{labels[key]: values(item)[key] for key in order} for item in rates], hide_index=True, width='stretch',
+                column_config={labels['rate']: st.column_config.ProgressColumn(min_value=0, max_value=100, format='%.0f%%', color='#B42318')})
+    waiting, approved = feedback_notes(rows)
+    with st.container(border=True, key='card_admin_feedback_notes'):
+        st.subheader(t('feedback_notes'))
+        st.caption(t('feedback_notes_note'))
+        if not waiting:
+            st.caption(t('feedback_notes_none'))
+        for index, row in enumerate(waiting[:50]):
+            if index:
+                st.divider()
+            _feedback_note(client, session, row, lang)
+    if approved:
+        with st.expander(t('feedback_approved', count=len(approved))):
+            for row in approved:
+                text, remove = st.columns([5, 1], vertical_alignment='center')
+                text.html(f'<p dir="auto">{escape(row.get("example_text") or "")}</p>'
+                          f'<span class="member-note">{escape(feedback_label(row["rule_code"], lang))}</span>')
+                if remove.button(t('feedback_remove'), key='feedback_remove_' + row['id'], type='tertiary', width='stretch'):
+                    _save_example(client, session, row['id'], '', False)
+
+
+def _feedback_note(client, session, row, lang):
+    verdict = row.get('verdict')
+    pill = _pill(t('feedback_missed' if verdict == 'missed' else 'feedback_false_alarm' if verdict == 'false_alarm' else 'feedback_correct'),
+                 'high' if verdict == 'missed' else 'waiting' if verdict == 'false_alarm' else 'success')
+    stamp = _when(row.get('created_at'))
+    st.html(f'<strong class="member-name">{escape(feedback_label(row["rule_code"], lang))}</strong> {pill}'
+            f'<span class="member-note">{escape(row.get("username") or "")} · <span class="ltr">{stamp.strftime("%d/%m/%Y") if stamp else "—"}</span></span>'
+            f'<p dir="auto">{escape(row.get("note") or "")}</p>')
+    with st.form('feedback_example_' + row['id'], border=False):
+        text = st.text_area(t('feedback_example'), value=row.get('example_text') or '', max_chars=accounts.EXAMPLE_MAX, height=80,
+                            help=t('feedback_privacy'))
+        if st.form_submit_button(t('feedback_approve'), type='primary'):
+            _save_example(client, session, row['id'], text, True)
+
+
+def _save_example(client, session, feedback_id, text, approved):
+    try:
+        accounts.approve_example(client, session, feedback_id, text, approved)
+    except AccountError as exc:
+        st.error(t(str(exc))); return
+    _done('example_saved')
 
 
 # ---------------------------------------------------------------- settings

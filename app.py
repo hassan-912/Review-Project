@@ -21,7 +21,7 @@ from admin_dashboard import country_name
 import session_resume
 from accounts import AccountError
 from settings import setting
-from uploads import CATEGORIES, USA_CATEGORIES, files_hash, validate_uploads, category_order, upload_slot_order, upload_slot_category,UPLOAD_EXTENSIONS
+from uploads import CATEGORIES, allowed_upload_categories, trip_type_open, files_hash, validate_uploads, category_order, upload_slot_order, upload_slot_category,UPLOAD_EXTENSIONS
 from theme import hide_leftovers, inject_theme
 from recovery import recovery_tokens
 from monitoring import capture_error, initialize_monitoring
@@ -43,7 +43,7 @@ def review_scope_available():
     return (st.session_state.get('visa_program')=='usa' or
             st.session_state.get('visa_program', 'schengen') == 'schengen'
             and st.session_state.get('schengen_country', 'spain') in SCHENGEN_COUNTRIES
-            and st.session_state.get('trip_type','tourism')=='tourism')
+            and trip_type_open(st.session_state.get('trip_type','tourism'),getattr(st.session_state.get('actor'),'role',None)))
 
 
 def current_review_scope():
@@ -423,7 +423,7 @@ def _request_review():
     generation=st.session_state.upload_generation
     files={}
     slots=upload_slot_order(program=st.session_state.get('visa_program','schengen'),
-                            country=st.session_state.get('schengen_country','spain'))
+                            country=st.session_state.get('schengen_country','spain'),trip_type=st.session_state.get('trip_type','tourism'))
     for slot in slots:
         uploads=st.session_state.get(f'upload_{generation}_{slot}') or []
         if uploads:
@@ -447,9 +447,10 @@ def _render_upload_fields():
     st.subheader(t("upload_title"))
     uploaded={}
     icons=dict(zip(CATEGORIES,("badge","description","article","hotel","flight","health_and_safety","work","map","account_balance","event","folder")))
-    icons.update(national_id_translation='translate',bank_declaration='account_balance',ds160='description',client_form='assignment_ind')
+    icons.update(national_id_translation='translate',bank_declaration='account_balance',ds160='description',client_form='assignment_ind',
+                 business_invitation='handshake',company_statement='domain')
     order=upload_slot_order(None if usa else current_category_order(),program=st.session_state.get('visa_program','schengen'),
-                            country=st.session_state.get('schengen_country','spain'))
+                            country=st.session_state.get('schengen_country','spain'),trip_type=st.session_state.get('trip_type','tourism'))
     for offset in range(0, len(order),3):
         columns=st.columns(3)
         for index, category in enumerate(order[offset:offset+3],offset):
@@ -482,6 +483,7 @@ def review_documents(*args,**kwargs):
         from usa_review import review_documents as run
         kwargs.pop('review_country',None)
         kwargs.pop('gemini',None)
+        kwargs.pop('trip_type',None)
     else:
         from review_pipeline import review_documents as run
     return run(*args,**kwargs)
@@ -495,7 +497,7 @@ def run_review(uploaded_files,client_name,force_refresh=False):
     if not client_name or len(client_name)>150:
         st.error(t("client_required")); return
     try:
-        validate_uploads(uploaded_files,allowed_categories=USA_CATEGORIES if st.session_state.get('visa_program')=='usa' else CATEGORIES)
+        validate_uploads(uploaded_files,allowed_categories=allowed_upload_categories(st.session_state.get('visa_program','schengen'),st.session_state.get('trip_type','tourism')))
     except ValueError as exc:
         st.error(t(str(exc) if str(exc) in STRINGS else "upload_invalid")); return
     key=_compute_upload_hash(uploaded_files)
@@ -505,7 +507,7 @@ def run_review(uploaded_files,client_name,force_refresh=False):
     progress=st.empty(); detail=st.empty(); skeleton=st.empty()
     attempt_id=None
     attempt_finished=False
-    attempt_score=None
+    attempt_score=None; result=None
     try:
         actor=_refresh_actor(force=True)
         if not actor.approved:raise AccountError('access_revoked')
@@ -518,10 +520,13 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             from document_cache import DocumentCache
             attempt_id=str(uuid.uuid4())
             accounts.reserve_review(client,session,request_id=attempt_id,client_name=client_name)
-            skeleton.html('<div class="skeleton"><i></i><i></i><i></i></div>')
+            import desk
+            pictures=desk.thumbnails(uploaded_files)
+            skeleton.html(desk.desk_html(pictures,1,st.session_state.lang))
             def update(step):
                 with progress.container():
                     render_pipeline_stepper(step)
+                skeleton.html(desk.desk_html(pictures,min(step+1,5),st.session_state.lang))
             document_cache=st.session_state.get('document_cache')
             if force_refresh or not isinstance(document_cache,DocumentCache) or document_cache.version!=LOCAL_ENGINE_VERSION:
                 st.session_state.document_cache=DocumentCache(version=LOCAL_ENGINE_VERSION)
@@ -539,7 +544,8 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             with offline_ocr.reporting(pages_read):
                 result=review_documents(uploaded_files,lang=st.session_state.lang,progress=update,
                                         extraction_cache=st.session_state.document_cache,
-                                        review_country=st.session_state.get('schengen_country','spain'),gemini=gemini)
+                                        review_country=st.session_state.get('schengen_country','spain'),gemini=gemini,
+                                        trip_type=st.session_state.get('trip_type','tourism'))
             detail.empty()
             if len(cache)>=3:
                 cache.pop(next(iter(cache)))
@@ -548,9 +554,10 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             if incomplete(result.get('gemini_extraction')):cache.pop(key,None)
             else:cache[key]=(now,result.copy())
         program=st.session_state.get('visa_program','schengen')
+        if attempt_id:result['attempt_id']=attempt_id  # feedback on this review's findings belongs to this attempt
         result.update({"client_name":client_name,"hash":key,"visa_program":program,
                        "review_country":'usa' if program=='usa' else st.session_state.get('schengen_country','spain'),
-                       "trip_type":None if program=='usa' else 'tourism'})
+                       "trip_type":None if program=='usa' else st.session_state.get('trip_type','tourism')})
         result['advice_requested']=program=='schengen' and bool(setting('GEMINI_API_KEY')) and (result.get('gemini_extraction') or {}).get('status')=='completed'
         if program=='schengen' and attempt_id and (result.get('narrative_requested') or result['advice_requested']) and not result.get('narrative_review'):
             # The letter/itinerary check runs below the finished report, so the score never waits for it.
@@ -572,9 +579,12 @@ def run_review(uploaded_files,client_name,force_refresh=False):
         if attempt_id:
             try:
                 # The automatic letter check needs a running attempt; render_report finishes it afterwards.
-                save=accounts.save_attempt_score if result.get('narrative_autorun') else accounts.finish_attempt
                 attempt_finished=True
-                save(client,st.session_state.supabase_session,attempt_id,result["score"].score)
+                if result.get('narrative_autorun'):
+                    accounts.save_attempt_score(client,st.session_state.supabase_session,attempt_id,result["score"].score)
+                else:
+                    accounts.finish_attempt(client,st.session_state.supabase_session,attempt_id,result["score"].score,
+                                            issue_codes=accounts.issue_code_list(result.get('issues') or []))
             except AccountError as exc:
                 if str(exc)=='access_revoked':
                     _drop_private_results()
@@ -610,7 +620,8 @@ def run_review(uploaded_files,client_name,force_refresh=False):
     finally:
         if attempt_id and not attempt_finished:
             try:
-                accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,attempt_id,attempt_score)
+                accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,attempt_id,attempt_score,
+                                        issue_codes=accounts.issue_code_list((result or {}).get('issues') or []) if attempt_score is not None else None)
             except Exception as exc:
                 # Otherwise the attempt stays 'running' with no trace of why (monitoring scrubs details).
                 capture_error(exc,'review_attempt_close')
@@ -711,7 +722,8 @@ def render_report(result):
                 return response
             finally:
                 try:
-                    accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,initial,result['score'].score)
+                    accounts.finish_attempt(get_auth_client(),st.session_state.supabase_session,initial,result['score'].score,
+                                            issue_codes=accounts.issue_code_list(result.get('issues') or []))
                 except Exception as exc:
                     capture_error(exc,'review_attempt_log')
         attempt=str(uuid.uuid4())

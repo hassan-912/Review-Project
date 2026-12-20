@@ -25,7 +25,7 @@ def _cap_unread(score,uploaded,extraction):
     return replace(score,score=min(score.score,round(100*len(read&set(supplied))/len(supplied),1)))
 
 
-def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None):
+def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None,trip_type=None):
     """gemini: optional dict(client, session, attempt_id, on_wait) to read every document with Gemini."""
     import logging,time
     started=time.monotonic();timings={}
@@ -83,6 +83,11 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     mark('grounding')
     step(2)
     issues = run_validation(extraction) + source_issues
+    if trip_type=='business':
+        import business_review
+        issues += business_review.business_issues(extraction)
+    import team_checks
+    issues += team_checks.team_issues(extraction, trip_type)
     step(3)
     business = check_business_alignment(extraction)
     issues += business.issues

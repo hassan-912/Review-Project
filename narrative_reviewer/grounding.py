@@ -72,4 +72,5 @@ def validate_review(packet, response):
                 status='complete' if complete else 'incomplete', findings=accepted,
                 coverage=[dict(document_id=key[0], page=key[1], status=reported.get(key, 'not_reviewed'))
                           for key in sorted(expected)], limitations=list(dict.fromkeys(notes)),
-                rejected_findings=rejected, scored=False,bank_assessments=banks,bank_flags=bank_flags,trip_budget=budget)
+                rejected_findings=rejected, scored=False,bank_assessments=banks,bank_flags=bank_flags,trip_budget=budget,
+                story=list(response.story))

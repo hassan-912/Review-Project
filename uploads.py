@@ -15,6 +15,8 @@ CATEGORIES = (
 )
 SCHEMA_VERSION = "review-v12-gemini-extraction"
 SPAIN_UPLOAD_SLOTS = ("national_id_translation", "bank_declaration")
+# Business trips only: the EU list for Egypt asks for both letters (C(2023) 2743 annex, section 2).
+BUSINESS_UPLOAD_SLOTS = ("business_invitation", "company_statement")
 USA_CATEGORIES = ('ds160','hotel','passport','client_form')
 
 
@@ -24,19 +26,32 @@ def category_order(order=None):
     return known+[x for x in CATEGORIES if x not in known]
 
 
-def upload_slot_order(order=None,program='schengen',country='spain'):
-    """Add Spain's dedicated form slots without changing saved shared category IDs."""
+def upload_slot_order(order=None,program='schengen',country='spain',trip_type='tourism'):
+    """Add Spain's dedicated form slots and the Business letters without changing saved shared category IDs."""
     if program=='usa':return list(USA_CATEGORIES)
     slots=category_order(order)
     if program=='schengen' and country=='spain':
         position=slots.index('visa_form')+1
         slots[position:position]=SPAIN_UPLOAD_SLOTS
+    if program=='schengen' and trip_type=='business':
+        position=slots.index('employment')+1
+        slots[position:position]=BUSINESS_UPLOAD_SLOTS
     return slots
 
 
 def upload_slot_category(slot):
-    """Dedicated Spain form cards use the existing supporting-template parsers."""
+    """Dedicated Spain form cards use the existing supporting-template parsers; Business letters keep their own."""
     return 'supporting' if slot in SPAIN_UPLOAD_SLOTS else slot
+
+
+def allowed_upload_categories(program,trip_type):
+    if program=='usa':return USA_CATEGORIES
+    return CATEGORIES+BUSINESS_UPLOAD_SLOTS if trip_type=='business' else CATEGORIES
+
+
+def trip_type_open(trip_type,role):
+    """Business stays with the super admin until its checks pass real files (docs/architecture.md, step 5)."""
+    return trip_type!='business' or role=='super_admin'
 
 
 def upload_thumbnail(name,data,category='supporting'):

@@ -89,14 +89,24 @@ def packet_digest(payload):
     return sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
+# The officer read's categories (the same as the Claude artifact's), so both tools report alike.
+CODES = ('story', 'cover_letter', 'translation', 'funds', 'employment', 'invitation_content', 'itinerary',
+         'insurance_terms', 'form_answers', 'names', 'spelling', 'other')
+SECTIONS = ('cover_letter', 'travel_plan', 'bank_statement', 'supporting', 'visa_form', 'hotel', 'flight',
+            'insurance', 'employment', 'passport')
+
+
 class Finding(StrictModel):
-    section: Literal['cover_letter', 'travel_plan', 'bank_statement', 'supporting']
+    section: Literal[SECTIONS]
     kind: Literal['contradiction', 'coherence', 'clarity', 'unsupported_claim', 'needs_verification', 'translation_error']
     title: str = Field(min_length=3, max_length=180)
     explanation: str = Field(min_length=10, max_length=1800)
     suggestion: str = Field(min_length=5, max_length=1200)
     citations: list[Citation] = Field(min_length=1, max_length=6)
     action: Literal['remove','correct','verify'] = 'verify'
+    code: Literal[CODES] = 'other'
+    level: Literal['must', 'should', 'verify'] = 'verify'
+    ar: str = Field('', max_length=600)
 
 
 class SalaryMonth(StrictModel):
@@ -177,6 +187,7 @@ class ModelReview(StrictModel):
     bank_assessments: list[BankAssessment] = Field(default_factory=list,max_length=10)
     budget_proposal: BudgetProposal | None = None
     salary_reference: SalaryReference | None = None
+    story: list[str] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode='after')
     def unique_coverage(self):

@@ -3,7 +3,7 @@ from typing import Literal, Annotated
 
 from pydantic import Field, model_validator
 
-from .contracts import (Coverage,Finding,StrictModel,SalaryMonth,CreditDay,BankAssessment,CityEstimate,BudgetProposal,SalaryReference)
+from .contracts import (CODES,Coverage,Finding,StrictModel,SalaryMonth,CreditDay,BankAssessment,CityEstimate,BudgetProposal,SalaryReference)
 
 MAX_DRAFT_FINDINGS = 12
 
@@ -56,9 +56,11 @@ class DraftSalaryReference(SalaryReference):
 
 
 class DraftFinding(Finding):
+    # Short English fields: the Arabic team note (ar) carries the message. Fewer output tokens per review.
     title: str = Field(min_length=3, max_length=100)
-    explanation: str = Field(min_length=10, max_length=450)
-    suggestion: str = Field(min_length=5, max_length=250)
+    explanation: str = Field(min_length=10, max_length=300)
+    suggestion: str = Field(min_length=5, max_length=160)
+    ar: str = Field('', max_length=400)
     citations: list[PassageCitation] = Field(min_length=1, max_length=6)
 
 
@@ -70,6 +72,7 @@ class DraftReview(StrictModel):
     bank_assessments: list[DraftBankAssessment] = Field(default_factory=list,max_length=10)
     budget_proposal: DraftBudgetProposal | None = None
     salary_reference: DraftSalaryReference | None = None
+    story: list[Annotated[str, Field(min_length=3, max_length=160)]] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode='after')
     def unique_coverage(self):
@@ -89,11 +92,15 @@ def gemini_schema():
             return {key:relax(value) for key,value in node.items()
                     if key not in ('minItems','maxItems','minimum','maximum') or isinstance(value,(dict,list))}
         return [relax(item) for item in node] if isinstance(node,list) else node
-    return relax(to_gemini_schema(DraftReview))
+    schema=relax(to_gemini_schema(DraftReview))
+    # Gemini must always give the team's fields; locally a finding without them still counts (as verify, other).
+    finding=schema.get('$defs',{}).get('DraftFinding')
+    if finding:finding['required']=sorted(set(finding.get('required',[]))|{'code','level','ar'})
+    return schema
 
 
-LIMITS=(f'Output limits: at most {MAX_DRAFT_FINDINGS} findings; title 3-100 characters, explanation 10-450, '
-        'suggestion 5-250; 1-6 citations per finding; a visual quote 4-1200 characters; at most 6 limitations of '
+LIMITS=(f'Output limits: at most {MAX_DRAFT_FINDINGS} findings; title 3-100 characters, explanation 10-300, '
+        'suggestion 5-160, ar 10-400; story at most 5 Arabic lines of 160 characters; 1-6 citations per finding; a visual quote 4-1200 characters; at most 6 limitations of '
         '180 characters; at most 10 bank assessments, each with at most 6 salary months (4 citations each), 8 large '
         'credit days (1-8 citations each) and 4 business sources; a budget proposal has 1-12 cities and at most 4 '
         'date sources. List each document page once in coverage. Each citation uses either passage_id alone or '

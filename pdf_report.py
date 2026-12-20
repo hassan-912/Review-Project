@@ -23,10 +23,11 @@ def _ltr(text):
     return str(text)
 
 
-def build_pdf_report(extraction, issues, score_result, biz_result=None, lang="en", client_name="", writing=None, budget=None, corrections_only=False, images=None, checklist=None) -> bytes:
+def build_pdf_report(extraction, issues, score_result, biz_result=None, lang="en", client_name="", writing=None, budget=None, corrections_only=False, images=None, checklist=None, destination=None, note=None) -> bytes:
     if corrections_only:
         from corrections_pdf import build_corrections_pdf
-        return build_corrections_pdf(issues, lang, client_name, images, checklist)
+        destination = destination if destination is not None else getattr(extraction, 'main_schengen_destination', None) or ''
+        return build_corrections_pdf(issues, lang, client_name, images, checklist, destination, note)
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=18)
     for family in ("NotoSans", "NotoNaskhArabic"):

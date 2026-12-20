@@ -151,5 +151,16 @@ def parts(batch: list[SourceFile]) -> list[dict]:
         if item.printed:
             result.append({'text': '\n'.join(f'[File {item.file_id}, page {number}, printed text]\n{text}' for number, text in enumerate(item.printed, 1))})
             continue
-        result.append({'inlineData': {'mimeType': item.mime, 'data': base64.b64encode(item.data).decode()}})
+        part = {'inlineData': {'mimeType': item.mime, 'data': base64.b64encode(item.data).decode()}}
+        if level := scan_resolution():
+            # Files sent as PDF or image (text PDFs go as printed text above). Off unless set, until measured.
+            part['mediaResolution'] = {'level': level}
+        result.append(part)
     return result
+
+
+def scan_resolution() -> str | None:
+    """GEMINI_SCAN_RESOLUTION = low, medium, high or ultra_high (Gemini 3 per-part setting); empty keeps Google's default."""
+    from settings import setting
+    value = (setting('GEMINI_SCAN_RESOLUTION', '') or '').strip().lower()
+    return f'MEDIA_RESOLUTION_{value.upper()}' if value in ('low', 'medium', 'high', 'ultra_high') else None

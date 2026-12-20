@@ -67,6 +67,8 @@ class ExtractedDocument(_Strict):
     segments: list[Segment] = Field(default_factory=list, description='Flight bookings: every flight segment in order')
     transactions: list[Transaction] = Field(default_factory=list, description='Bank statements: every transaction row in order')
     stays: list[Stay] = Field(default_factory=list, description='Hotel files: one entry per booking/stay')
+    stamp_visible: bool | None = Field(None, description='Business letters only: an official company stamp is visible')
+    signature_visible: bool | None = Field(None, description='Business letters only: a handwritten or digital signature is visible')
 
 
 class Unreadable(_Strict):

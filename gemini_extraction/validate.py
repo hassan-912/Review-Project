@@ -36,7 +36,9 @@ DATE_PAIRS = {
     'commercial_register': [('issue_date', 'expiry_date')],
     'motivation_letter': [('arrival', 'departure')],
     'travel_plan': [('arrival', 'departure')],
+    'business_invitation': [('visit_start', 'visit_end')],
 }
+SAME_DAY_ALLOWED = {'leave_start', 'visit_start'}  # a one-day leave or meeting starts and ends on one date
 TOLERANCE = Decimal('1.00')
 
 
@@ -212,7 +214,7 @@ def _basic_checks(b: _Builder):
 def _date_order(b: _Builder):
     for start, end in DATE_PAIRS.get(b.doc.doc_type, []):
         first, last = b.value_date(start), b.value_date(end)
-        same_day_allowed = start == 'leave_start'  # a one-day leave starts and ends on the same date
+        same_day_allowed = start in SAME_DAY_ALLOWED
         if first and last and (first > last or (first == last and not same_day_allowed)):
             for name in (start, end):
                 b.flag(name, f'{start} must come before {end}')
@@ -315,7 +317,8 @@ def check(reply: ExtractionReply, files: list[SourceFile], local_results: list[d
         item = by_id[doc.file_id]
         b = _Builder(doc, item, f'{doc.file_id}:{index}')
         b.doc_extras = {'mrz_lines': list(doc.mrz_lines), 'segments': [s.model_dump() for s in doc.segments],
-                        'transactions': [t.model_dump() for t in doc.transactions], 'stays': [s.model_dump() for s in doc.stays]}
+                        'transactions': [t.model_dump() for t in doc.transactions], 'stays': [s.model_dump() for s in doc.stays],
+                        'stamp_visible': doc.stamp_visible, 'signature_visible': doc.signature_visible}
         _basic_checks(b)
         _date_order(b)
         _mrz(b)

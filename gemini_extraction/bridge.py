@@ -24,7 +24,9 @@ CATEGORY = {'passport': 'passport', 'application_form': 'visa_form', 'hotel_book
             'insurance': 'insurance', 'hr_letter': 'employment', 'national_id': 'national_id',
             'bank_statement': 'bank_statement', 'appointment_letter': 'appointment', 'commercial_register': 'supporting',
             'sponsor_letter': 'supporting', 'family_record': 'supporting', 'old_visa': 'supporting',
-            'refusal_letter': 'supporting', 'motivation_letter': 'cover_letter', 'travel_plan': 'travel_plan'}
+            'refusal_letter': 'supporting', 'motivation_letter': 'cover_letter', 'travel_plan': 'travel_plan',
+            # Business letters keep their own card, even when Gemini finds one in a tourism file.
+            'business_invitation': 'business_invitation', 'company_statement': 'company_statement'}
 # canonical field -> summary attribute name (what validator/guard/evidence look up)
 SUMMARY = {
     'passport': {'surname': 'surname', 'given_names': 'given_names', 'passport_number': 'passport_number',
@@ -119,9 +121,13 @@ def _record(doc: CheckedDocument) -> dict:
                                        region_normalized=field.box)])
               for name, field in doc.fields.items()}
     status = 'extracted' if fields and all(field['status'] == 'extracted' for field in fields.values()) else 'needs_verification'
-    return dict(category=CATEGORY[doc.doc_type], doc_type=doc.doc_type, doc_key=doc.doc_key, source_file=doc.filename,
-                template_id=TEMPLATE_ID, status=status, pages=list(doc.pages), fields=fields,
-                target_states=_target_states(doc), limitations=[])
+    record = dict(category=CATEGORY[doc.doc_type], doc_type=doc.doc_type, doc_key=doc.doc_key, source_file=doc.filename,
+                  template_id=TEMPLATE_ID, status=status, pages=list(doc.pages), fields=fields,
+                  target_states=_target_states(doc), limitations=[])
+    if doc.doc_type in ('business_invitation', 'company_statement'):
+        # Seen on the image, not printed text: the business checks report them as Verify only.
+        record['marks'] = {name: doc.extras.get(name) for name in ('stamp_visible', 'signature_visible')}
+    return record
 
 
 def _newest(passports: list[CheckedDocument]) -> CheckedDocument:

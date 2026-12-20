@@ -53,6 +53,12 @@ _add('trip_tourism','Tourism','سياحة')
 _add('trip_business','Business','أعمال')
 _add('review_starting','Starting document review…','جارٍ بدء مراجعة المستندات…')
 _add('corrections_title','Corrections needed ({count})','التعديلات المطلوبة ({count})')
+_add('summary_heading','All problems at a glance','كل المشكلات باختصار')
+_add('desk_title','Reviewer’s notes','ملاحظات المراجع')
+_add('desk_open','Opening {count} documents','فتح {count} مستندات')
+_add('desk_read','Reading every page and its names, dates and numbers','قراءة كل صفحة: الأسماء والتواريخ والأرقام')
+_add('desk_cross','Checking each document against the passport and the bookings','مقارنة كل مستند بالجواز والحجوزات')
+_add('desk_report','Writing the report with screenshots','كتابة التقرير بالصور')
 _add('incorrect_value','Found in the document','القيمة الموجودة في المستند')
 _add('correct_value','Expected value','القيمة المطلوبة')
 _add('screenshot_working','Finding the exact place…','جارٍ تحديد الموضع بدقة…')
@@ -351,6 +357,8 @@ _DOCUMENTS = {
     "appointment": ("Embassy appointment", "موعد السفارة"),
     "national_id_translation": ("National ID translation", "ترجمة بطاقة الرقم القومي"),
     "bank_declaration": ("Bank declaration", "الإقرار البنكي"),
+    "business_invitation": ("Business invitation (host company)", "دعوة العمل (الشركة المضيفة)"),
+    "company_statement": ("Employer statement (sending company)", "خطاب جهة العمل (الشركة المرسِلة)"),
 }
 for key, pair in _DOCUMENTS.items():
     _add("doc_" + key, *pair)

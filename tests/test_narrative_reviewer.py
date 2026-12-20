@@ -312,3 +312,19 @@ def test_a_comment_with_an_invented_source_is_never_shown(monkeypatch,packet):
     review=review_gemini(packet,Mock(),httpx.MockTransport(lambda request:httpx.Response(200,json=payload)))
     assert len(review['findings'])==before-1 and review['status']=='incomplete'
     assert any('left out' in note for note in review['limitations'])
+
+
+def test_the_team_lessons_and_the_claude_output_format_reach_gemini(monkeypatch,packet):
+    import accounts
+    import narrative_reviewer.client as module
+    monkeypatch.setattr(module,'setting',lambda key:'test-key')
+    monkeypatch.setattr(accounts,'approved_examples',lambda client=None,limit=20:['Invented lesson: a hotel booked in a friend\'s name is fine.'])
+    observed=[]
+    def handler(request):
+        observed.append(json.loads(request.content));return httpx.Response(200,json=response_payload(packet))
+    review_gemini(packet,lambda usage:None,httpx.MockTransport(handler))
+    instructions=' '.join(part['text'] for part in observed[0]['systemInstruction']['parts'])
+    assert 'MG REVIEW TEAM LESSONS' in instructions and 'Invented lesson' in instructions
+    assert 'ALWAYS in Arabic' in instructions and 'DO NOT FLAG' in instructions
+    finding=observed[0]['generationConfig']['responseJsonSchema']['$defs']['DraftFinding']
+    assert {'code','level','ar'} <= set(finding['required'])

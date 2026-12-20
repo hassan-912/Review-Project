@@ -21,7 +21,12 @@ def review_gemini(packet,usage_sink,transport=None,before_model=None,on_status=N
     for attachment in packet.get('attachments',[]):
         parts.extend([{'text':'Attached source document '+attachment['document_id']},
                       {'inlineData':{'mimeType':'application/pdf','data':attachment['data']}}])
-    body=dict(systemInstruction={'parts':[{'text':SYSTEM},{'text':LIMITS}]},
+    instructions=[{'text':SYSTEM},{'text':LIMITS}]
+    from accounts import approved_examples
+    if examples:=approved_examples():
+        # The review team's approved lessons (client details removed by an admin), newest first.
+        instructions.append({'text':'MG REVIEW TEAM LESSONS (follow them):\n'+'\n'.join('- '+e for e in examples)})
+    body=dict(systemInstruction={'parts':instructions},
               contents=[{'role':'user','parts':parts}],
               generationConfig={'responseMimeType':'application/json','responseJsonSchema':gemini_schema(),
                                 'maxOutputTokens':8192,

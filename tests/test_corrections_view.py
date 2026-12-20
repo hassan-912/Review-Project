@@ -90,7 +90,7 @@ render_findings(st.session_state.test_result['issues'],st.session_state.test_res
     ui.session_state.lang=lang;ui.session_state.test_result=result;ui.run()
     assert not ui.exception
     assert len(ui.error)==1 and ui.error[0].value==t('passport_upload_missing',lang)
-    assert not any('comparison-value' in item.value for item in ui.get('html'))
+    assert not any('comparison-value' in item.proto.body for item in ui.get('html'))
     raw=build_pdf_report(data,[row],result['score'],lang=lang,corrections_only=True)
     with pymupdf.open(stream=raw,filetype='pdf') as pdf:
         assert not any(drawing.get('fill') in ((251/255,233/255,231/255),(225/255,242/255,236/255))

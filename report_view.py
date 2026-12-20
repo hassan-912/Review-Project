@@ -64,6 +64,16 @@ def correction_images(issue,result):
             except Exception as exc:
                 capture_error(exc,'field_screenshot');cache[key]=None
         if cache[key]:found.append(cache[key][0])
+    # The printed reference value (green), as on the screen.
+    shots=result.setdefault('reference_images_v1',{})
+    for location in [l for l in issue.reference_evidence if not l.get('preview') and not l.get('native_section')
+                     and l.get('value')==issue.expected_value][:2]:
+        key=repr(sorted(location.items()))
+        if key not in shots:
+            try:shots[key]=render_error_region(location,result['source_files'],kind='correct')
+            except Exception as exc:
+                capture_error(exc,'reference_screenshot');shots[key]=None
+        if shots[key]:found.append((shots[key][0],'correct'))
     return found
 
 
@@ -136,33 +146,51 @@ def filter_findings(findings,lang,key):
     return visible
 
 
+def render_summary(findings,lang):
+    """Every problem in one numbered line, so the first screen says everything."""
+    from team_notes import summary_line
+    rows=''.join(f'<li><a href="#problem-{number}">{escape(summary_line(issue))}</a></li>' for number,issue in findings)
+    st.html(f'<details class="problem-summary" open><summary>{escape(t("summary_heading",lang))}</summary><ol dir="rtl" lang="ar">{rows}</ol></details>')
+
+
 def render_findings(issues,result=None,lang='en'):
+    from team_notes import team_note
     findings=[issue for issue in issues if issue.affects_score]
     st.subheader(t('corrections_title',lang,count=len(findings)))
     if not findings:
         from gemini_extraction.service import incomplete
         if not incomplete((result or {}).get('gemini_extraction')):st.info(t('no_confirmed_mismatches',lang))
         return
+    numbered=list(enumerate(findings,1))
+    render_summary(numbered,lang)
+    number_of={id(issue):number for number,issue in numbered}
     for index,issue in enumerate(filter_findings(findings,lang,'correction_document_filter')):
-        title,_=issue_text(issue,lang)
+        number=number_of[id(issue)]
         with st.container(border=True,key=f'card_correction_{index}'):
+            st.html(f'<div class="problem-head" id="problem-{number}"><span class="problem-no">{number}</span></div>')
             _document_heading(issue,lang)
             if issue.field_name=='passport_upload':
                 st.error(t('passport_upload_missing',lang))
                 continue
-            st.html('<h4>'+escape(title)+'</h4>')
             with st.container(key=f'evidence_correction_{index}'):
                 checked,reference=st.columns(2)
                 with checked:
-                    st.html(_value_html(issue.found_value,'incorrect',lang,other=issue.expected_value))
+                    st.html('<div class="shot-label incorrect">'+escape(t('incorrect_value',lang))+'</div>')
                     shown=_error_screenshots(issue,result,lang)
+                    if not shown:st.html(_value_html(issue.found_value,'incorrect',lang,other=issue.expected_value))
                     if source:=_source_text(shown or issue.evidence,lang):st.text(t('source',lang)+': '+source)
                 with reference:
-                    label=t('gap_required_coverage',lang) if issue.field_name=='hotel_coverage_gap' else None
-                    if is_issued_insurance_identity(issue):label=t('passport_value',lang)
-                    st.html(_value_html(issue.expected_value,'correct',lang,label,other=issue.found_value))
-                    if source:=_source_text(issue.reference_evidence,lang):st.text(t('reference_source',lang)+': '+source)
-                    _reference_screenshots(issue,result,lang)
+                    st.html('<div class="shot-label correct">'+escape(t('correct_value',lang))+'</div>')
+                    if not _reference_screenshots(issue,result,lang):
+                        label=t('gap_required_coverage',lang) if issue.field_name=='hotel_coverage_gap' else None
+                        if is_issued_insurance_identity(issue):label=t('passport_value',lang)
+                        st.html(_value_html(issue.expected_value,'correct',lang,label,other=issue.found_value))
+                        if source:=_source_text(issue.reference_evidence,lang):st.text(t('reference_source',lang)+': '+source)
+            st.html('<p class="team-note" dir="rtl" lang="ar">'+escape(team_note(issue,result))+'</p>')
+            from accounts import issue_code_list
+            from feedback import render_feedback
+            code=next(iter(issue_code_list([issue])),'')
+            render_feedback(code,'rule',(result or {}).get('attempt_id') or '',f'rule_{index}_{number}',lang)
 
 
 def check_receipt(result):
@@ -178,14 +206,15 @@ def check_receipt(result):
 def render_report_view(result,lang='en',authorize_narrative=None,run_narrative=None):
     data,issues=result['extraction'],result['issues']
     writing=result.get('writing') or {}
-    pdfs=result.setdefault('correction_pdfs_v5',{})
+    pdfs=result.setdefault('correction_pdfs_v6',{})
+    from team_notes import team_note
     def download():
         # Streamlit calls this only when downloading, on its download worker.
         try:
             if lang not in pdfs:
                 pdfs[lang]=build_pdf_report(data,issues,result['score'],result.get('biz_result'),lang,
                     result.get('client_name',''),writing,corrections_only=True,checklist=build_checklist(result),
-                    images=lambda issue:correction_images(issue,result))
+                    images=lambda issue:correction_images(issue,result),note=lambda issue:team_note(issue,result))
             return pdfs[lang]
         except Exception as exc:
             capture_error(exc,'pdf_download')
@@ -197,6 +226,8 @@ def render_report_view(result,lang='en',authorize_narrative=None,run_narrative=N
     render_incomplete(result,lang)
     advice_area=st.container()
     render_findings(issues,result,lang)
+    from feedback import render_missed
+    render_missed(result.get('attempt_id') or '',lang)
     from extraction_view import render_reading_problems
     render_reading_problems(result,lang)
     from narrative_reviewer.ui import render_narrative_review

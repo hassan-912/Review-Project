@@ -353,9 +353,30 @@ def log_review(client, session, client_name, country, score):
     }).execute()
 
 
-def finish_attempt(client, session, request_id, score=None):
+# Message keys and field names are fixed strings in the code, some with spaces ("date.return_date vs check_out_date").
+ISSUE_CODE = re.compile(r"[a-z0-9_][a-z0-9_./ -]*(?::[a-z0-9_][a-z0-9_./ -]*)?")
+
+
+def issue_code_list(issues):
+    """The kind of each score-affecting problem: message key plus field, never names, values or text."""
+    codes = (f"{issue.message_key}:{issue.field_name}" if issue.field_name else issue.message_key
+             for issue in issues if getattr(issue, "affects_score", True))
+    return sorted({code for code in codes if code and len(code) <= 80 and ISSUE_CODE.fullmatch(code)})[:100]
+
+
+def finish_attempt(client, session, request_id, score=None, issue_codes=None):
     actor = verified_actor(client, session)
-    admin_client().table("review_attempts").update({"status":"completed" if score is not None else "failed","score":score}).eq("request_id",request_id).eq("user_id",actor.user_id).execute()
+    values = {"status":"completed" if score is not None else "failed","score":score}
+    table = admin_client().table("review_attempts")
+    if issue_codes is not None:
+        codes = sorted({code for code in issue_codes if isinstance(code, str) and len(code) <= 80 and ISSUE_CODE.fullmatch(code)})[:100]
+        try:
+            table.update(dict(values, issue_codes=codes)).eq("request_id",request_id).eq("user_id",actor.user_id).execute()
+            return
+        except Exception:
+            # The issue_codes column may not be added yet (migration 202612190001): still finish the review.
+            pass
+    table.update(values).eq("request_id",request_id).eq("user_id",actor.user_id).execute()
 
 
 def save_attempt_score(client, session, request_id, score):
@@ -366,7 +387,12 @@ def save_attempt_score(client, session, request_id, score):
 
 def team_attempts(client, session):
     verified_actor(client, session, require_admin=True)
-    return admin_client().table("review_attempts").select("request_id,client_name,submitted_username,submitted_by,score,requested_at,status").order("requested_at",desc=True).limit(1000).execute().data or []
+    columns = "request_id,client_name,submitted_username,submitted_by,score,requested_at,status"
+    try:
+        return admin_client().table("review_attempts").select(columns + ",issue_codes").order("requested_at",desc=True).limit(1000).execute().data or []
+    except Exception:
+        # Before migration 202612190001 the column does not exist; the dashboard still works without it.
+        return admin_client().table("review_attempts").select(columns).order("requested_at",desc=True).limit(1000).execute().data or []
 
 
 def super_update(client, session, target_id, role, approved, hourly, daily):
@@ -472,3 +498,74 @@ def gemini_usage_rows(client,session,start,end):
         rows.extend(page)
         if len(page)<500:return rows
         offset+=500
+
+
+# ---------------------------------------------------------------- team feedback (migration 202612200001)
+
+FEEDBACK_SOURCES = ("rule", "ai")
+FEEDBACK_VERDICTS = ("correct", "false_alarm", "missed")
+FEEDBACK_NOTE_MAX = 300
+EXAMPLE_MAX = 600
+MISSED_CODE = re.compile(r"missed:[a-z_]{2,40}")
+
+
+def save_feedback(client, session, request_id, rule_code, source, verdict, note=""):
+    """One team verdict on one check of one review. 'missed' uses rule_code 'missed:<document type>'.
+    Staff may only give feedback on their own reviews; admins on any review still on record."""
+    actor = verified_actor(client, session)
+    request_id = str(uuid.UUID(str(request_id)))
+    rule_code = (rule_code or "").strip()
+    valid_code = (MISSED_CODE.fullmatch(rule_code) if verdict == "missed" else
+                  not rule_code.startswith("missed:") and len(rule_code) <= 80 and ISSUE_CODE.fullmatch(rule_code))
+    if source not in FEEDBACK_SOURCES or verdict not in FEEDBACK_VERDICTS or not valid_code:
+        raise AccountError("feedback_failed")
+    try:
+        query = admin_client().table("review_attempts").select("request_id").eq("request_id", request_id)
+        if actor.role not in ("admin", "super_admin"):
+            query = query.eq("user_id", actor.user_id)
+        if not query.limit(1).execute().data:
+            raise AccountError("feedback_failed")
+        admin_client().table("review_feedback").insert({"request_id": request_id, "rule_code": rule_code, "source": source,
+            "verdict": verdict, "note": (note or "").strip()[:FEEDBACK_NOTE_MAX], "created_by": actor.user_id}).execute()
+    except AccountError:
+        raise
+    except Exception as exc:
+        raise AccountError("feedback_failed") from exc
+
+
+def list_feedback(client, session, days=30):
+    """Admins only: the last ``days`` of feedback, newest first, with the author's username."""
+    verified_actor(client, session, require_admin=True)
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows = admin_client().table("review_feedback").select(
+        "id,request_id,rule_code,source,verdict,note,created_by,created_at,example_text,example_approved").gte(
+        "created_at", since).order("created_at", desc=True).limit(2000).execute().data or []
+    people = {p["id"]: p.get("username") or "" for p in admin_client().table("profiles").select("id,username").limit(1000).execute().data or []}
+    return [dict(row, username=people.get(row.get("created_by"), "")) for row in rows]
+
+
+def approve_example(client, session, feedback_id, example_text, approved=True):
+    """Admins only. The example must already have client names, numbers and dates removed: it goes into the Gemini prompt.
+    approved=False takes an example back out of the prompt."""
+    verified_actor(client, session, require_admin=True)
+    feedback_id = str(uuid.UUID(str(feedback_id)))
+    text = re.sub(r"\s+", " ", example_text or "").strip()
+    if approved and not 10 <= len(text) <= EXAMPLE_MAX:
+        raise AccountError("example_invalid")
+    try:
+        admin_client().table("review_feedback").update({"example_text": text or None, "example_approved": bool(approved)}).eq(
+            "id", feedback_id).execute()
+    except Exception as exc:
+        raise AccountError("access_update_failed") from exc
+
+
+def approved_examples(client=None, limit=20):
+    """Approved examples, newest first, for the Gemini prompt. ``client`` is a database client (default: the
+    server's service client). Server-side only. Never fails a review: on any error it returns []."""
+    try:
+        rows = (client or admin_client()).table("review_feedback").select("example_text").eq("example_approved", True).order(
+            "created_at", desc=True).limit(max(1, min(int(limit), 100))).execute().data or []
+    except Exception:
+        logging.getLogger(__name__).warning("Approved examples unavailable")
+        return []
+    return [row["example_text"].strip() for row in rows if (row.get("example_text") or "").strip()]
