@@ -4,12 +4,6 @@ from i18n import _add
 
 for _key, _en, _ar in (
     ('advice_heading', 'Does the whole file match?', 'هل الملف متطابق بالكامل؟'),
-    ('ai_level_must', 'Must fix', 'لازم يتصلح'),
-    ('ai_level_should', 'Should fix', 'يفضل يتصلح'),
-    ('ai_level_verify', 'Verify', 'محتاج تأكيد'),
-    ('ai_found', 'Found', 'المكتوب'),
-    ('ai_compare', 'Compare with', 'قارن مع'),
-    ('ai_story', 'Does the story hold together?', 'هل القصة متماسكة؟'),
     ('advice_working', 'Comparing the whole file and writing recommendations…', 'جارٍ مقارنة الملف بالكامل وكتابة التوصيات…'),
     ('advice_failed', 'The whole-file comparison could not be completed. The checks below are not affected.',
      'تعذر إكمال مقارنة الملف بالكامل. لم تتأثر الفحوصات أدناه.'),

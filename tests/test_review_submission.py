@@ -190,7 +190,7 @@ def test_initial_gemini_review_shares_the_factual_review_quota_and_reruns_do_not
     monkeypatch.setattr(service,'run_review',runner)
     submission.pipeline.return_value['narrative_requested']=True
     # Keep rendering out of this orchestration test; its source-aware UI is tested separately.
-    monkeypatch.setattr(narrative_ui,'render_narrative_review',lambda *args:None)
+    monkeypatch.setattr(narrative_ui,'run_ai_review',lambda *args,**kwargs:True)
     ui=submission.ui;ui.session_state.lang='en';ui.run();assert not ui.exception;submission.add_files()
     ui.text_input(key='client_name').set_value('Synthetic Gemini submission')
     ui.button(key='run_review_submit').click().run()

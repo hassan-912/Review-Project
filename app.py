@@ -524,9 +524,8 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             pictures=desk.thumbnails(uploaded_files)
             skeleton.html(desk.desk_html(pictures,1,st.session_state.lang))
             def update(step):
-                with progress.container():
-                    render_pipeline_stepper(step)
-                skeleton.html(desk.desk_html(pictures,min(step+1,5),st.session_state.lang))
+                # The desk stays the only thing on screen until the whole review, AI read included, is done.
+                skeleton.html(desk.desk_html(pictures,min(step+1,3),st.session_state.lang))
             document_cache=st.session_state.get('document_cache')
             if force_refresh or not isinstance(document_cache,DocumentCache) or document_cache.version!=LOCAL_ENGINE_VERSION:
                 st.session_state.document_cache=DocumentCache(version=LOCAL_ENGINE_VERSION)
@@ -558,7 +557,10 @@ def run_review(uploaded_files,client_name,force_refresh=False):
         result.update({"client_name":client_name,"hash":key,"visa_program":program,
                        "review_country":'usa' if program=='usa' else st.session_state.get('schengen_country','spain'),
                        "trip_type":None if program=='usa' else st.session_state.get('trip_type','tourism')})
-        result['advice_requested']=program=='schengen' and bool(setting('GEMINI_API_KEY')) and (result.get('gemini_extraction') or {}).get('status')=='completed'
+        # One AI request per review: the officer read covers the whole file, so the separate advice request is not made.
+        ai_ready=program=='schengen' and bool(setting('GEMINI_API_KEY')) and (result.get('gemini_extraction') or {}).get('status')=='completed'
+        result['narrative_requested']=bool(result.get('narrative_requested')) or ai_ready
+        result['advice_requested']=False
         if program=='schengen' and attempt_id and (result.get('narrative_requested') or result['advice_requested']) and not result.get('narrative_review'):
             # The letter/itinerary check runs below the finished report, so the score never waits for it.
             result['narrative_autorun']=True
@@ -603,8 +605,6 @@ def run_review(uploaded_files,client_name,force_refresh=False):
                 raise
             capture_error(exc,'review_history')
             st.warning(t("log_failed"))
-        from gemini_extraction.service import incomplete
-        if not incomplete(result.get('gemini_extraction')):st.success(t("review_complete"))
     except AccountError as exc:
         if str(exc) in ('auth_unavailable','quota_unavailable','service_unavailable'):
             capture_error(exc,'review_access')
@@ -626,7 +626,8 @@ def run_review(uploaded_files,client_name,force_refresh=False):
                 # Otherwise the attempt stays 'running' with no trace of why (monitoring scrubs details).
                 capture_error(exc,'review_attempt_close')
                 logger.warning("Attempt status update unavailable")
-        skeleton.empty()
+        progress.empty()
+        skeleton.empty()  # the AI read puts its own desk up straight away
 
 
 def timeline_rows(extraction,issues,lang):

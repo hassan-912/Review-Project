@@ -157,10 +157,9 @@ app.render_report(st.session_state.test_result)
 ''',default_timeout=30)
     ui.session_state.lang=lang;ui.session_state.test_result=result;ui.run()
     assert not ui.exception
-    assert any(item.value==document_label(document,lang) for item in ui.subheader)
+    assert any(document_label(document,lang) in item.proto.body and filename in item.proto.body for item in ui.get('html'))
     assert len(ui.get('image'))==1
-    assert any(filename in item.proto.body for item in ui.get('html'))
-    assert not ui.warning and not ui.expander and not ui.caption
+    assert not ui.warning and not ui.expander
     assert len(ui.get('download_button'))==1
     # Provenance is preserved internally although the customer-facing panels are removed.
     assert result['extraction'].review_provenance['external_ai_requests']==0

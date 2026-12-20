@@ -555,6 +555,22 @@ body :is([class*="st-key-card_correction_"],[class*="st-key-usa_comparison_"],.t
 .ai-quote { margin:0; padding:.625rem .875rem; border-inline-start:3px solid var(--color-line); background:var(--color-paper);
   font:500 .9375rem/1.6 var(--font-body); overflow-wrap:anywhere; }
 .ai-story { margin:0; padding-inline-start:1.25rem; display:grid; gap:.375rem; font:500 1rem/1.7 var(--font-arabic); }
+.report-card { background:white; border:1px solid var(--color-line); border-radius:var(--radius-control); padding:1rem 1.25rem; }
+.verdict { display:grid; grid-template-columns:auto minmax(0,1fr); gap:1.25rem; align-items:center; border-inline-start:6px solid var(--color-slate); }
+.v-fix { border-inline-start-color:var(--color-bad); } .v-unsure { border-inline-start-color:var(--color-gold); } .v-ready { border-inline-start-color:var(--color-ok); }
+.verdict .word { font:700 clamp(1.5rem,3vw,2.125rem)/1.2 var(--font-display); color:var(--color-slate); }
+.v-fix .word { color:var(--color-bad); } .v-ready .word { color:var(--color-ok); }
+.verdict p { margin:.25rem 0 0; color:var(--color-muted); }
+.verdict .fine { font-size:.875rem; margin-top:.75rem; }
+.verdict .counts { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.75rem; }
+.verdict .score { display:grid; place-items:center; align-content:center; width:7.5rem; height:7.5rem; border-radius:50%;
+  background:radial-gradient(closest-side,#fff 78%,transparent 79%),conic-gradient(var(--color-gold) calc(var(--p)*1%),var(--color-line) 0);
+  -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.verdict .score b { font:700 1.75rem/1 var(--font-display); color:var(--color-slate); }
+.verdict .score span { font:600 .75rem/1.3 var(--font-body); color:var(--color-muted); }
+@media (max-width:640px) { .verdict { grid-template-columns:1fr; justify-items:start; } }
+.level-head { display:flex; align-items:center; gap:.625rem; margin:1.75rem 0 .5rem; font:700 1.25rem/1.3 var(--font-display); color:var(--color-slate); }
+.problem-summary .pill { vertical-align:1px; margin-inline-end:.25rem; }
 .team-note { margin:.25rem 0 0; font:500 1.0625rem/1.8 var(--font-arabic, var(--font-body)); color:var(--color-ink); text-align:start; }
 @media print {
   .problem-summary, [data-testid="stVerticalBlockBorderWrapper"] { break-inside:avoid; }

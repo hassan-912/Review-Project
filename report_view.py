@@ -4,7 +4,7 @@ from collections import Counter
 
 import streamlit as st
 
-from i18n import t,issue_text,document_label
+from i18n import STRINGS,t,issue_text,document_label
 from pdf_report import build_pdf_report
 from review_checklist import build_checklist
 from evidence import render_error_region
@@ -146,51 +146,103 @@ def filter_findings(findings,lang,key):
     return visible
 
 
-def render_summary(findings,lang):
-    """Every problem in one numbered line, so the first screen says everything."""
+LEVELS=('must','should','verify')
+_RULE_LEVEL={'CRITICAL':'must','HIGH':'must','MEDIUM':'should','LOW':'verify'}
+
+
+def rule_level(issue):
+    return _RULE_LEVEL.get(getattr(issue.severity,'value',str(issue.severity)),'should')
+
+
+def problem_list(issues,result):
+    """Rule corrections and AI findings in one list, most serious first: ('rule'|'ai', item, level)."""
+    from narrative_reviewer.ui import ai_findings
+    items=[('rule',issue,rule_level(issue)) for issue in issues if issue.affects_score]
+    items+=[('ai',finding,finding.get('level') or 'verify') for finding in ai_findings(result or {})]
+    return sorted(items,key=lambda item:LEVELS.index(item[2]) if item[2] in LEVELS else 2)
+
+
+def _line(source,item):
     from team_notes import summary_line
-    rows=''.join(f'<li><a href="#problem-{number}">{escape(summary_line(issue))}</a></li>' for number,issue in findings)
-    st.html(f'<details class="problem-summary" open><summary>{escape(t("summary_heading",lang))}</summary><ol dir="rtl" lang="ar">{rows}</ol></details>')
+    return summary_line(item) if source=='rule' else item.get('ar') or item['title']
+
+
+def render_summary(items,lang):
+    """Every problem in one numbered line, so the first screen says everything."""
+    rows=''.join(f'<li><a href="#problem-{number}"><span class="pill level-{level}">{escape(t("ai_level_"+level,lang))}</span> '
+                 f'<span>{escape(_line(source,item))}</span></a></li>' for number,(source,item,level) in enumerate(items,1))
+    st.html(f'<h2 class="level-head"><span>{escape(t("summary_heading",lang))}</span></h2>'
+            f'<div class="report-card problem-summary"><ol dir="rtl" lang="ar">{rows}</ol></div>')
+
+
+def _rule_card(issue,number,level,result,lang):
+    from team_notes import team_note
+    with st.container(border=True,key=f'card_correction_{number}'):
+        files=list(dict.fromkeys(location['source_file'] for location in issue.evidence if location.get('source_file')))
+        name=document_label(issue.document_name.split(' (')[0],lang)
+        st.html(f'<div class="ai-head" id="problem-{number}"><span class="problem-no">{number}</span>'
+                f'<bdi dir="auto">{escape(" · ".join([name,*files]))}</bdi><span class="pill level-{level}">{escape(t("ai_level_"+level,lang))}</span></div>')
+        if issue.field_name=='passport_upload':
+            st.error(t('passport_upload_missing',lang))
+            return
+        with st.container(key=f'evidence_correction_{number}'):
+            checked,reference=st.columns(2)
+            with checked:
+                st.html('<div class="shot-label incorrect">'+escape(t('ai_found',lang))+'</div>')
+                shown=_error_screenshots(issue,result,lang)
+                if not shown:st.html(_value_html(issue.found_value,'incorrect',lang,other=issue.expected_value))
+                if source:=_source_text(shown or issue.evidence,lang):st.caption(source)
+            with reference:
+                st.html('<div class="shot-label correct">'+escape(t('should_match',lang))+'</div>')
+                if not _reference_screenshots(issue,result,lang):
+                    label=t('gap_required_coverage',lang) if issue.field_name=='hotel_coverage_gap' else None
+                    if is_issued_insurance_identity(issue):label=t('passport_value',lang)
+                    st.html(_value_html(issue.expected_value,'correct',lang,label,other=issue.found_value))
+                    if source:=_source_text(issue.reference_evidence,lang):st.caption(source)
+        st.html('<p class="team-note" dir="rtl" lang="ar">'+escape(team_note(issue,result))+'</p>')
+        from accounts import issue_code_list
+        from feedback import render_feedback
+        code=next(iter(issue_code_list([issue])),'')
+        render_feedback(code,'rule',(result or {}).get('attempt_id') or '',f'rule_{number}',lang)
 
 
 def render_findings(issues,result=None,lang='en'):
-    from team_notes import team_note
-    findings=[issue for issue in issues if issue.affects_score]
-    st.subheader(t('corrections_title',lang,count=len(findings)))
-    if not findings:
+    """The problems the way MG's Claude reviewer shows them: at a glance, then one section per level."""
+    from narrative_reviewer.ui import ai_card
+    items=problem_list(issues,result or {})
+    if not items:
         from gemini_extraction.service import incomplete
         if not incomplete((result or {}).get('gemini_extraction')):st.info(t('no_confirmed_mismatches',lang))
         return
-    numbered=list(enumerate(findings,1))
-    render_summary(numbered,lang)
-    number_of={id(issue):number for number,issue in numbered}
-    for index,issue in enumerate(filter_findings(findings,lang,'correction_document_filter')):
-        number=number_of[id(issue)]
-        with st.container(border=True,key=f'card_correction_{index}'):
-            st.html(f'<div class="problem-head" id="problem-{number}"><span class="problem-no">{number}</span></div>')
-            _document_heading(issue,lang)
-            if issue.field_name=='passport_upload':
-                st.error(t('passport_upload_missing',lang))
-                continue
-            with st.container(key=f'evidence_correction_{index}'):
-                checked,reference=st.columns(2)
-                with checked:
-                    st.html('<div class="shot-label incorrect">'+escape(t('incorrect_value',lang))+'</div>')
-                    shown=_error_screenshots(issue,result,lang)
-                    if not shown:st.html(_value_html(issue.found_value,'incorrect',lang,other=issue.expected_value))
-                    if source:=_source_text(shown or issue.evidence,lang):st.text(t('source',lang)+': '+source)
-                with reference:
-                    st.html('<div class="shot-label correct">'+escape(t('correct_value',lang))+'</div>')
-                    if not _reference_screenshots(issue,result,lang):
-                        label=t('gap_required_coverage',lang) if issue.field_name=='hotel_coverage_gap' else None
-                        if is_issued_insurance_identity(issue):label=t('passport_value',lang)
-                        st.html(_value_html(issue.expected_value,'correct',lang,label,other=issue.found_value))
-                        if source:=_source_text(issue.reference_evidence,lang):st.text(t('reference_source',lang)+': '+source)
-            st.html('<p class="team-note" dir="rtl" lang="ar">'+escape(team_note(issue,result))+'</p>')
-            from accounts import issue_code_list
-            from feedback import render_feedback
-            code=next(iter(issue_code_list([issue])),'')
-            render_feedback(code,'rule',(result or {}).get('attempt_id') or '',f'rule_{index}_{number}',lang)
+    render_summary(items,lang)
+    for level in LEVELS:
+        group=[(number,source,item) for number,(source,item,lvl) in enumerate(items,1) if lvl==level]
+        if not group:continue
+        st.html(f'<h2 class="level-head"><span>{escape(t("ai_level_"+level,lang))}</span><span class="pill level-{level}">{len(group)}</span></h2>')
+        for number,source,item in group:
+            if source=='rule':_rule_card(item,number,level,result,lang)
+            else:ai_card(item,number,result or {},lang)
+
+
+def render_verdict(result,items,lang,download):
+    """Score ring, result in one word, counts, and the PDF."""
+    from gemini_extraction.service import incomplete
+    counts={level:sum(1 for *_,lvl in items if lvl==level) for level in LEVELS}
+    verdict='fix' if counts['must'] or counts['should'] else 'unsure' if counts['verify'] or incomplete(result.get('gemini_extraction')) else 'ready'
+    score=round(result['score'].score)
+    data=result['extraction']
+    where=t('country_'+result['review_country'],lang) if result.get('review_country') and 'country_'+result['review_country'] in STRINGS else (getattr(data,'main_schengen_destination','') or '')
+    trip=t('trip_'+result['trip_type'],lang) if result.get('trip_type') else ''
+    files=sum(len(group) for group in (result.get('source_files') or {}).values())
+    pills=''.join(f'<span class="pill level-{level}">{escape(t("ai_level_"+level,lang))} · {counts[level]}</span>' for level in LEVELS)
+    pills+=f'<span class="pill">{escape(" · ".join(x for x in (where,trip) if x))}</span>' if where or trip else ''
+    pills+=f'<span class="pill">{escape(t("docs_read",lang,count=files))}</span>'
+    with st.container(key='report_verdict'):
+        st.html(f'<div class="report-card verdict v-{verdict}"><div class="score" role="img" aria-label="{escape(t("score_label",lang))}: {score}%" style="--p:{score}">'
+                f'<b>{score}%</b><span>{escape(t("score_label",lang))}</span></div><div><div class="word">{escape(t("res_"+verdict,lang))}</div>'
+                f'<p>{escape(t("res_"+verdict+"_p",lang))}</p><div class="counts">{pills}</div><p class="fine">{escape(t("score_how",lang))}</p></div></div>')
+        st.download_button(t('download_corrections',lang),download,file_name='MG-corrections.pdf',
+            mime='application/pdf',icon=':material/download:',on_click='ignore')
 
 
 def check_receipt(result):
@@ -219,16 +271,15 @@ def render_report_view(result,lang='en',authorize_narrative=None,run_narrative=N
         except Exception as exc:
             capture_error(exc,'pdf_download')
             raise RuntimeError('Correction PDF could not be generated.') from None
-    st.subheader(t('report_heading',lang))
-    st.download_button(t('download_corrections',lang),download,file_name='MG-corrections.pdf',
-        mime='application/pdf',icon=':material/download:',on_click='ignore')
-    from extraction_view import render_incomplete
+    from narrative_reviewer.ui import run_ai_review,render_story,render_ai_extras
+    # Nothing of the report shows until the whole review, AI read included, is finished.
+    if not run_ai_review(result,lang,authorize_narrative,run_narrative):return
+    render_verdict(result,problem_list(issues,result),lang,download)
+    from extraction_view import render_incomplete,render_reading_problems
     render_incomplete(result,lang)
-    advice_area=st.container()
     render_findings(issues,result,lang)
+    render_story(result,lang)
+    render_ai_extras(result,lang,authorize_narrative,run_narrative)
+    render_reading_problems(result,lang)
     from feedback import render_missed
     render_missed(result.get('attempt_id') or '',lang)
-    from extraction_view import render_reading_problems
-    render_reading_problems(result,lang)
-    from narrative_reviewer.ui import render_narrative_review
-    render_narrative_review(result,lang,authorize_narrative,run_narrative,advice_area)

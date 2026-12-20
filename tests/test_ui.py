@@ -239,7 +239,9 @@ ui['render_report'](st.session_state.test_result)
     app.run()
     assert not app.exception
     assert not app.warning
-    assert any(s.value==t('corrections_title',lang,count=len(issues)) for s in app.subheader)
+    shown=[issue for issue in issues if issue.affects_score]
+    assert sum('class="problem-no"' in item.proto.body for item in app.get('html'))==len(shown)
+    assert any(t('score_label',lang) in item.proto.body for item in app.get('html'))
     assert not any(s.value==t('summary',lang) for s in app.subheader)
     assert len(app.get('download_button'))==1
 
@@ -308,9 +310,8 @@ ui['render_fix_checklist'](st.session_state.test_result['issues'],st.session_sta
     assert not app.session_state.test_result.get('evidence_images')
     assert len(app.get('image'))==2
     assert app.session_state.test_result.get('reference_images_v1')
-    assert any(item.value=='Flight Reservation' for item in app.subheader)
+    assert any('Flight Reservation' in item.proto.body and 'flight.pdf' in item.proto.body for item in app.get('html'))
     assert app.session_state.test_result.get('correction_images_v4')
-    assert any('flight.pdf' in item.value for item in app.text)
     assert any('passport.pdf' in item.value for item in app.text)
 
 

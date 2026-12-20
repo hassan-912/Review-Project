@@ -47,7 +47,7 @@ def desk_html(pictures: list[str], step: int, lang: str = 'en') -> str:
         f'<img src="{src}" alt="" style="animation-delay:{i * SECONDS:.1f}s;animation-duration:{total:.1f}s">'
         for i, src in enumerate(pictures))
     notes = []
-    for number, key in enumerate(('desk_open', 'desk_read', 'desk_cross', 'desk_report'), 1):
+    for number, key in enumerate(('desk_open', 'desk_read', 'desk_cross', 'desk_officer', 'desk_report'), 1):
         state = 'done' if number < step else 'now' if number == step else 'next'
         mark = '✓' if state == 'done' else '•'
         notes.append(f'<li class="{state}"><span aria-hidden="true">{mark}</span>{escape(t(key, lang, count=len(pictures)))}</li>')

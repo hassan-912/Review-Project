@@ -80,82 +80,101 @@ def _access_confirmed(authorize,lang):
     return True
 
 
-def render_narrative_review(result,lang='en',authorize=None,run_remote=None,advice_area=None):
+def run_ai_review(result,lang='en',authorize=None,run_remote=None,manual=False):
+    """Run the pending AI officer read with the reviewer's desk on screen, so no half-finished report shows.
+    False when access could not be confirmed (the run is kept for the next try)."""
     import narrative_reviewer.advisor_strings  # noqa: F401  (registers strings)
-    from .advisor_ui import render_advice
-    advice_area=advice_area if advice_area is not None else st.container()
     letter_wanted=bool(result.get('narrative_requested'))
-    if not letter_wanted and not result.get('advice_requested'):return
-    if letter_wanted:st.subheader(t('reasoning_title',lang))
+    if not letter_wanted and not result.get('advice_requested'):return True
+    if not setting('GEMINI_API_KEY'):return True
+    packet=result.get('narrative_packet');review=result.get('narrative_review')
+    stale=bool(packet) and packet['language']!=lang
+    needed=not review or review.get('status')=='unavailable' or stale or result.get('advice_requested') and not result.get('file_advice')
+    autorun=bool(result.pop('narrative_autorun',False)) and not stale and run_remote is not None
+    if not needed or not (autorun or manual and run_remote is not None):return True
+    if not _access_confirmed(authorize,lang):
+        if autorun:result['narrative_autorun']=True
+        return False
+    import desk
+    screen=st.empty();status_area=st.empty()
+    try:screen.html(desk.desk_html(desk.thumbnails(result.get('source_files') or {}),4,lang))
+    except Exception:screen.info(t('reasoning_processing',lang))
+    def _on_status(phase,**kwargs):
+        if phase=='gate_wait':status_area.info(t('reasoning_gate_wait',lang,seconds=kwargs.get('seconds',0)))
+    try:
+        packet=prepare(result,lang) if letter_wanted else None
+        extra={}
+        if result.get('advice_requested'):
+            from .advisor import build_brief
+            brief=build_brief(result,lang,packet)
+            if brief:extra['brief']=brief
+        if packet or extra:
+            result['narrative_review']=run_remote(packet,on_status=_on_status,**extra)
+            advice=result['narrative_review'].pop('advice',None)
+            if advice:result['file_advice']=advice
+    except Exception as exc:
+        from accounts import AccountError,ReviewLimitError
+        if isinstance(exc,ReviewLimitError):
+            st.error(t('rate_limited_details',lang,period=t(exc.period,lang),**exc.details))
+        elif isinstance(exc,AccountError) and str(exc) not in UNREACHABLE:raise
+        result['narrative_review']=dict(status='unavailable',findings=[],limitations=[])
+    finally:
+        screen.empty();status_area.empty()
+    return True
+
+
+def ai_findings(result):
+    """The AI officer read's findings with their documents, or [] when there is none for this language."""
+    review=result.get('narrative_review');packet=result.get('narrative_packet')
+    if not review or review.get('status')=='unavailable' or not packet:return []
+    docs={doc['id']:doc for doc in packet['documents']}
+    return [dict(finding,_docs=docs) for finding in review['findings']]
+
+
+def render_story(result,lang):
+    from html import escape
+    review=result.get('narrative_review') or {}
+    if review.get('story'):
+        st.html('<h2 class="level-head"><span>'+escape(t('ai_story',lang))+'</span></h2>'
+                '<div class="report-card story"><ul class="ai-story" dir="rtl" lang="ar">'+''.join('<li>'+escape(line)+'</li>' for line in review['story'])+'</ul></div>')
+
+
+def render_ai_extras(result,lang='en',authorize=None,run_remote=None):
+    """Notices the AI read leaves: not available (with a retry), partial, bank flags and what it could not check."""
+    import narrative_reviewer.advisor_strings  # noqa: F401
+    from .advisor_ui import render_advice
+    if result.get('file_advice'):render_advice(result,lang)
+    if not result.get('narrative_requested'):return
     if not setting('GEMINI_API_KEY'):
-        st.warning(t('gemini_config_missing',lang))
-        return
-    if not _access_confirmed(authorize,lang):return
-    packet=result.get('narrative_packet')
-    review=result.get('narrative_review')
-    stale=packet and packet['language']!=lang
-    if not review or review.get('status')=='unavailable' or stale or result.get('advice_requested') and not result.get('file_advice'):
-        autorun=bool(result.pop('narrative_autorun',False)) and not stale and run_remote is not None
-        if autorun or st.button(t('reasoning_run',lang),key='reasoning_run',disabled=run_remote is None):
-            if not _access_confirmed(authorize,lang):
-                if autorun:result['narrative_autorun']=True
-                return
-            status_area=st.empty()
-            def _on_status(phase,**kwargs):
-                if phase=='gate_wait':
-                    status_area.info(t('reasoning_gate_wait',lang,seconds=kwargs.get('seconds',0)))
-                elif phase=='sending':
-                    status_area.info(t('reasoning_sending',lang))
-                elif phase=='processing':
-                    status_area.info(t('reasoning_processing',lang))
-            try:
-                status_area.info(t('reasoning_sending',lang))
-                working=advice_area.empty()
-                if result.get('advice_requested'):working.info(t('advice_working',lang),icon=':material/compare_arrows:')
-                packet=prepare(result,lang) if letter_wanted else None
-                extra={}
-                if result.get('advice_requested'):
-                    from .advisor import build_brief
-                    brief=build_brief(result,lang,packet)
-                    if brief:extra['brief']=brief
-                if packet or extra:
-                    result['narrative_review']=run_remote(packet,on_status=_on_status,**extra)
-                    advice=result['narrative_review'].pop('advice',None)
-                    if advice:result['file_advice']=advice
-                status_area.empty();working.empty()
-            except Exception as exc:
-                status_area.empty();working.empty()
-                from accounts import AccountError,ReviewLimitError
-                if isinstance(exc,ReviewLimitError):
-                    st.error(t('rate_limited_details',lang,period=t(exc.period,lang),**exc.details))
-                elif isinstance(exc,AccountError) and str(exc) not in UNREACHABLE:raise
-                else:
-                    result['narrative_review']=dict(status='unavailable',findings=[],limitations=[])
-    with advice_area:
-        if result.get('file_advice'):render_advice(result,lang)
-        elif result.get('advice_requested') and result.get('narrative_review'):st.warning(t('advice_failed',lang))
-    if not letter_wanted:return
-    if stale and (not packet or packet['language']!=lang):return
-    packet=result.get('narrative_packet')
-    review = result.get('narrative_review')
-    if not review:
-        return
-    if review['status'] == 'unavailable':
-        st.warning(t('reasoning_unavailable', lang))
+        st.warning(t('gemini_config_missing',lang));return
+    review=result.get('narrative_review');packet=result.get('narrative_packet')
+    if not review:return
+    if review['status']=='unavailable' or not packet or packet['language']!=lang:
+        if review['status']=='unavailable':st.warning(t('reasoning_unavailable',lang))
+        if run_remote is not None and st.button(t('reasoning_run',lang),key='reasoning_run'):
+            if run_ai_review(result,lang,authorize,run_remote,manual=True):st.rerun()
         return
     if review.get('fallback_used'):st.caption(t('reasoning_fallback_used',lang,first=(review.get('models_attempted') or ['Gemini'])[0],used=review.get('model') or 'Gemini'))
-    if review['status'] != 'complete':
-        st.warning(t('reasoning_partial', lang))
-    if not review['findings'] and not review.get('bank_flags'):
-        st.info(t('reasoning_no_findings', lang))
-    docs = {doc['id']:doc for doc in packet['documents']}
-    _render_team_cards(review,docs,result,lang)
+    if review['status']!='complete':st.warning(t('reasoning_partial',lang))
     from .financial_ui import render_financial
     render_financial(review,packet,lang)
     if review['limitations']:
-        with st.expander(t('reasoning_limitations', lang)):
-            for note in review['limitations']:
-                st.text(note)
+        with st.expander(t('reasoning_limitations',lang)):
+            for note in review['limitations']:st.text(note)
+
+
+def render_narrative_review(result,lang='en',authorize=None,run_remote=None,advice_area=None):
+    """The AI read on its own: run it if pending, then its cards, story and notices."""
+    if not run_ai_review(result,lang,authorize,run_remote):return
+    if result.get('narrative_requested') and result.get('narrative_review'):
+        st.subheader(t('reasoning_title',lang))
+        findings=ai_findings(result)
+        review=result['narrative_review']
+        if review['status']!='unavailable' and not findings and not review.get('bank_flags'):st.info(t('reasoning_no_findings',lang))
+        for number,finding in enumerate(sorted(findings,key=lambda f:LEVEL_ORDER.get(f.get('level','verify'),2)),1):
+            ai_card(finding,number,result,lang)
+        render_story(result,lang)
+    render_ai_extras(result,lang,authorize,run_remote)
 
 
 LEVEL_ORDER={'must':0,'should':1,'verify':2}
@@ -176,30 +195,26 @@ def _shot(citation,docs,result,kind):
     return cache[key]
 
 
-def _render_team_cards(review,docs,result,lang):
-    """The same output as MG's Claude reviewer: numbered cards, screenshots, then a short Arabic team note."""
+def ai_card(finding,number,result,lang):
+    """One AI finding in the same form as MG's Claude reviewer: screenshots, then the short Arabic team note."""
     from html import escape
-    findings=sorted(review['findings'],key=lambda f:LEVEL_ORDER.get(f.get('level','verify'),2))
-    for number,finding in enumerate(findings,1):
-        level=finding.get('level','verify')
-        files=list(dict.fromkeys(docs[c['document_id']]['filename'] for c in finding['citations'] if c['document_id'] in docs))
-        with st.container(border=True,key=f'ai_card_{number}'):
-            st.html(f'<div class="ai-head"><span class="problem-no">{number}</span><bdi dir="auto">{escape(" · ".join(files))}</bdi>'
-                    f'<span class="pill level-{level}">{escape(t("ai_level_"+level,lang))}</span></div>')
-            columns=st.columns(2)
-            for index,citation in enumerate(finding['citations'][:2]):
-                kind='incorrect' if index==0 else 'correct'
-                with columns[index]:
-                    st.html(f'<div class="shot-label {kind}">{escape(t("ai_found" if index==0 else "ai_compare",lang))}</div>')
-                    shot=_shot(citation,docs,result,kind)
-                    if shot:st.image(shot[0],width='content')
-                    else:st.html('<blockquote class="ai-quote"><bdi dir="auto">'+escape(citation['quote'])+'</bdi></blockquote>')
-                    doc=docs.get(citation['document_id'])
-                    if doc:st.caption(f"{doc['filename']} · {t('page',lang)} {citation['page']}"+(' · '+t('review_visual_quote',lang) if citation.get('visual') else ''))
-            note=finding.get('ar') or f"{finding['title']}. {finding['suggestion']}"
-            st.html('<p class="team-note" dir="'+('rtl' if finding.get('ar') else 'auto')+'" lang="'+('ar' if finding.get('ar') else lang)+'">'+escape(note)+'</p>')
-            from feedback import render_feedback
-            render_feedback(f"ai.{finding.get('code','other')}:{finding['section']}",'ai',result.get('attempt_id') or '',f'ai_{number}',lang)
-    if review.get('story'):
-        st.subheader(t('ai_story',lang),anchor=False)
-        st.html('<ul class="ai-story" dir="rtl" lang="ar">'+''.join('<li>'+escape(line)+'</li>' for line in review['story'])+'</ul>')
+    docs=finding.get('_docs') or {}
+    level=finding.get('level','verify')
+    files=list(dict.fromkeys(docs[c['document_id']]['filename'] for c in finding['citations'] if c['document_id'] in docs))
+    with st.container(border=True,key=f'ai_card_{number}'):
+        st.html(f'<div class="ai-head" id="problem-{number}"><span class="problem-no">{number}</span><bdi dir="auto">{escape(" · ".join(files))}</bdi>'
+                f'<span class="pill level-{level}">{escape(t("ai_level_"+level,lang))}</span></div>')
+        columns=st.columns(2)
+        for index,citation in enumerate(finding['citations'][:2]):
+            kind='incorrect' if index==0 else 'correct'
+            with columns[index]:
+                st.html(f'<div class="shot-label {kind}">{escape(t("ai_found" if index==0 else "ai_compare",lang))}</div>')
+                shot=_shot(citation,docs,result,kind)
+                if shot:st.image(shot[0],width='content')
+                else:st.html('<blockquote class="ai-quote"><bdi dir="auto">'+escape(citation['quote'])+'</bdi></blockquote>')
+                doc=docs.get(citation['document_id'])
+                if doc:st.caption(f"{doc['filename']} · {t('page',lang)} {citation['page']}"+(' · '+t('review_visual_quote',lang) if citation.get('visual') else ''))
+        note=finding.get('ar') or f"{finding['title']}. {finding['suggestion']}"
+        st.html('<p class="team-note" dir="'+('rtl' if finding.get('ar') else 'auto')+'" lang="'+('ar' if finding.get('ar') else lang)+'">'+escape(note)+'</p>')
+        from feedback import render_feedback
+        render_feedback(f"ai.{finding.get('code','other')}:{finding['section']}",'ai',result.get('attempt_id') or '',f'ai_{number}',lang)
