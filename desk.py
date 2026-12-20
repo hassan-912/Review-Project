@@ -40,7 +40,8 @@ def thumbnails(uploaded_files: dict, limit: int = 8) -> list[str]:
     return pictures
 
 
-def desk_html(pictures: list[str], step: int, lang: str = 'en') -> str:
+def desk_html(pictures: list[str], step: int, lang: str = 'en', log: list[str] | None = None) -> str:
+    """log: what is happening right now, newest last; the last 8 lines are shown."""
     count = max(len(pictures), 1)
     total = SECONDS * count
     sheets = ''.join(
@@ -53,4 +54,27 @@ def desk_html(pictures: list[str], step: int, lang: str = 'en') -> str:
         notes.append(f'<li class="{state}"><span aria-hidden="true">{mark}</span>{escape(t(key, lang, count=len(pictures)))}</li>')
     single = ' single' if count == 1 else ''
     return (f'<div class="desk" role="status" aria-live="polite"><div class="desk-sheet{single}">{sheets}<i class="desk-scan"></i></div>'
-            f'<div class="desk-notes"><h4>{escape(t("desk_title", lang))}</h4><ol>{"".join(notes)}</ol></div></div>')
+            f'<div class="desk-notes"><h4>{escape(t("desk_title", lang))}</h4><ol>{"".join(notes)}</ol>{_log(log or [], lang)}</div></div>')
+
+
+def _log(lines: list[str], lang: str) -> str:
+    if not lines:
+        return ''
+    def row(line: str) -> str:
+        time, _, text = line.partition('  ')
+        return f'<li><span class="desk-time" dir="ltr">{escape(time)}</span><bdi dir="auto">{escape(text)}</bdi></li>'
+    rows = ''.join(row(line) for line in lines[-8:])
+    return f'<div class="desk-log"><h5>{escape(t("desk_log", lang))}</h5><ol>{rows}</ol></div>'
+
+
+class Activity:
+    """The live log of one review, shown on the desk and kept with the result for the AI step."""
+    def __init__(self, lang: str, lines: list[str] | None = None, started: float | None = None):
+        import time
+        self.lang, self.lines = lang, list(lines or [])
+        self.started = started if started is not None else time.monotonic()
+
+    def add(self, key: str, **values) -> None:
+        import time
+        seconds = int(time.monotonic() - self.started)
+        self.lines.append(f'{seconds // 60}:{seconds % 60:02d}  ' + t(key, self.lang, **values))

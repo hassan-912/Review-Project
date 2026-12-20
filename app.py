@@ -484,6 +484,7 @@ def review_documents(*args,**kwargs):
         kwargs.pop('review_country',None)
         kwargs.pop('gemini',None)
         kwargs.pop('trip_type',None)
+        kwargs.pop('note',None)  # the USA review is fully local and quick: no live log
     else:
         from review_pipeline import review_documents as run
     return run(*args,**kwargs)
@@ -522,10 +523,16 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             accounts.reserve_review(client,session,request_id=attempt_id,client_name=client_name)
             import desk
             pictures=desk.thumbnails(uploaded_files)
-            skeleton.html(desk.desk_html(pictures,1,st.session_state.lang))
+            activity=desk.Activity(st.session_state.lang)
+            shown_step=[1]
+            def draw():
+                skeleton.html(desk.desk_html(pictures,shown_step[0],st.session_state.lang,activity.lines))
+            draw()
             def update(step):
                 # The desk stays the only thing on screen until the whole review, AI read included, is done.
-                skeleton.html(desk.desk_html(pictures,min(step+1,3),st.session_state.lang))
+                shown_step[0]=min(step+1,3);draw()
+            def note(key,**values):
+                activity.add(key,**values);draw()
             document_cache=st.session_state.get('document_cache')
             if force_refresh or not isinstance(document_cache,DocumentCache) or document_cache.version!=LOCAL_ENGINE_VERSION:
                 st.session_state.document_cache=DocumentCache(version=LOCAL_ENGINE_VERSION)
@@ -544,7 +551,8 @@ def run_review(uploaded_files,client_name,force_refresh=False):
                 result=review_documents(uploaded_files,lang=st.session_state.lang,progress=update,
                                         extraction_cache=st.session_state.document_cache,
                                         review_country=st.session_state.get('schengen_country','spain'),gemini=gemini,
-                                        trip_type=st.session_state.get('trip_type','tourism'))
+                                        trip_type=st.session_state.get('trip_type','tourism'),note=note)
+            result['activity']=dict(lines=activity.lines,started=activity.started)
             detail.empty()
             if len(cache)>=3:
                 cache.pop(next(iter(cache)))

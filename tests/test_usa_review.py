@@ -230,7 +230,7 @@ def test_first_usa_submit_uses_only_local_pipeline_and_shared_quota(monkeypatch)
     reserve=Mock();monkeypatch.setattr(accounts,'reserve_review',reserve)
     monkeypatch.setattr(accounts,'finish_attempt',Mock())
     log=Mock();monkeypatch.setattr(accounts,'log_review',log)
-    monkeypatch.setattr(settings,'setting',lambda key:'test' if key.startswith('SUPABASE_') else '')
+    monkeypatch.setattr(settings,'setting',lambda key,default='':'test' if key.startswith('SUPABASE_') else default)
     monkeypatch.setattr(recovery,'recovery_tokens',lambda:None)
     import narrative_reviewer.service as service
     gemini=Mock(side_effect=AssertionError('USA must not call Gemini'));monkeypatch.setattr(service,'run_review',gemini)

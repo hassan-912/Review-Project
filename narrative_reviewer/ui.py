@@ -96,11 +96,26 @@ def run_ai_review(result,lang='en',authorize=None,run_remote=None,manual=False):
         if autorun:result['narrative_autorun']=True
         return False
     import desk
+    import threading
+    from streamlit.runtime.scriptrunner import add_script_run_ctx,get_script_run_ctx
     screen=st.empty();status_area=st.empty()
-    try:screen.html(desk.desk_html(desk.thumbnails(result.get('source_files') or {}),4,lang))
-    except Exception:screen.info(t('reasoning_processing',lang))
+    saved=result.get('activity') or {}
+    activity=desk.Activity(lang,saved.get('lines'),saved.get('started'))
+    try:pictures=desk.thumbnails(result.get('source_files') or {})
+    except Exception:pictures=[]
+    context=get_script_run_ctx()
+    def note(key,**values):
+        activity.add(key,**values)
+        # Gemini reports from its own worker thread; attach it to this page before drawing.
+        if threading.current_thread() is not threading.main_thread() and context is not None:
+            add_script_run_ctx(threading.current_thread(),context)
+        try:screen.html(desk.desk_html(pictures,4,lang,activity.lines))
+        except Exception:pass
+    note('log_ai_start')
     def _on_status(phase,**kwargs):
-        if phase=='gate_wait':status_area.info(t('reasoning_gate_wait',lang,seconds=kwargs.get('seconds',0)))
+        if phase=='gate_wait':note('log_ai_wait',seconds=kwargs.get('seconds',0))
+        elif phase=='sending':note('log_ai_sending')
+        elif phase=='processing':note('log_ai_reading')
     try:
         packet=prepare(result,lang) if letter_wanted else None
         extra={}
@@ -112,13 +127,16 @@ def run_ai_review(result,lang='en',authorize=None,run_remote=None,manual=False):
             result['narrative_review']=run_remote(packet,on_status=_on_status,**extra)
             advice=result['narrative_review'].pop('advice',None)
             if advice:result['file_advice']=advice
+            note('log_ai_done',count=len(result['narrative_review'].get('findings') or []))
     except Exception as exc:
+        note('log_ai_failed')
         from accounts import AccountError,ReviewLimitError
         if isinstance(exc,ReviewLimitError):
             st.error(t('rate_limited_details',lang,period=t(exc.period,lang),**exc.details))
         elif isinstance(exc,AccountError) and str(exc) not in UNREACHABLE:raise
         result['narrative_review']=dict(status='unavailable',findings=[],limitations=[])
     finally:
+        result['activity']=dict(lines=activity.lines,started=activity.started)
         screen.empty();status_area.empty()
     return True
 

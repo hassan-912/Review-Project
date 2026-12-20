@@ -25,7 +25,7 @@ def _cap_unread(score,uploaded,extraction):
     return replace(score,score=min(score.score,round(100*len(read&set(supplied))/len(supplied),1)))
 
 
-def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None,trip_type=None):
+def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=None,review_country=None,gemini=None,trip_type=None,note=None):
     """gemini: optional dict(client, session, attempt_id, on_wait) to read every document with Gemini."""
     import logging,time
     started=time.monotonic();timings={}
@@ -40,19 +40,28 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     def step(number):
         if progress:
             progress(number)
+    def log(key,**values):
+        # The live log on the reviewer's desk: what is happening now, never client values.
+        if note:
+            try:note(key,**values)
+            except Exception:pass
     step(1)
+    log('log_files',count=sum(len(group) for group in uploaded_files.values()))
     pending=None
     if gemini is not None:
         # Send the files to Gemini first so its reading runs while the local reading works.
         import gemini_extraction
         pending=gemini_extraction.start_extraction(uploaded_files,**gemini)
         mark('gemini_send')
+        if isinstance(pending,dict):log('log_gemini_off',reason=pending.get('status','?'))
+        else:log('log_gemini_sent',count=len(getattr(pending,'files',None) or ()))
     extraction_options={}
     if extraction_cache is not None:extraction_options['cache']=extraction_cache
     if review_country is not None:extraction_options['review_country']=review_country
     # A dict means nothing was sent to Gemini, so the full local reading is needed right away.
     gemini_reading=pending is not None and not isinstance(pending,dict)
     if gemini_reading:extraction_options['read_hr_scans']=False
+    log('log_local')
     try:extraction = extract_documents(uploaded_files,**extraction_options)
     except Exception:
         if gemini_reading:gemini_extraction.abandon(pending)
@@ -64,8 +73,12 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
         # (including the time budget) leaves the local reading in place and is reported.
         def reread(filenames):
             return extract_documents(uploaded_files,**{**extraction_options,'read_hr_scans':frozenset(filenames)})
+        if gemini_reading:log('log_gemini_wait')
         gemini_status=gemini_extraction.finish_extraction(pending,extraction,reread)
         mark('gemini_wait')
+        if gemini_reading:
+            if (gemini_status or {}).get('status')=='completed':log('log_gemini_done')
+            else:log('log_gemini_failed',reason=(gemini_status or {}).get('status','?'))
         if gemini_reading and (gemini_status or {}).get('status')=='timeout':
             # The time is spent: minutes of local OCR would only add values that no rule accepts.
             extraction.review_limitations.append('Scanned employment pages were not read because Gemini did not answer in time.')
@@ -82,6 +95,7 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
                      + reservation_and_title_checks(extraction, uploaded_files))
     mark('grounding')
     step(2)
+    log('log_rules')
     issues = run_validation(extraction) + source_issues
     if trip_type=='business':
         import business_review
@@ -89,6 +103,7 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
     import team_checks
     issues += team_checks.team_issues(extraction, trip_type)
     step(3)
+    log('log_cross')
     business = check_business_alignment(extraction)
     issues += business.issues
     issues += check_supporting(extraction,uploaded_files)
@@ -114,9 +129,11 @@ def review_documents(uploaded_files, lang="en", progress=None,extraction_cache=N
             direct_reference=issue.found_value is not None and any(
                 loc.get('value')==issue.expected_value and not loc.get('preview') for loc in issue.reference_evidence)
             issue.check_origin='local_key_value' if direct_reference else 'local_rule'
+    log('log_consistency')
     from file_consistency import file_consistency_issues
     issues += file_consistency_issues(extraction,gemini_status,uploaded_files,issues)
     step(4)
+    log('log_rules_done',count=sum(1 for issue in issues if issue.affects_score))
     score = calculate_score(issues, _cover_letter_is_complete(extraction), _leave_is_confirmed(extraction))
     score = _cap_unread(score,uploaded_files,extraction)
     order = {"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}
