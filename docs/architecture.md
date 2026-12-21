@@ -85,3 +85,15 @@ https://aistudio.google.com/api-reference/generate-content
 | Feedback | `feedback.py`, `accounts.py`, table `review_feedback` (supabase/migrations/202612200001_review_feedback.sql) | Correct / False alarm on every rule and AI card; "add a mistake it missed" box per report. Built by the second session. |
 | Learning | `accounts.approved_examples` -> `narrative_reviewer/client.py` | An admin writes a short lesson from a feedback note and approves it; up to 20 approved lessons, newest first, go into Gemini's instructions. |
 | Fewer tokens on the free tier | `GEMINI_REVIEW_SCANS` (auto/yes/no) | auto = scans are not sent to Gemini a second time unless GEMINI_BILLING_TIER=paid; the officer read uses the facts already read. Shorter English fields in AI findings. |
+
+## One upload box, read only by Gemini (approved by Hassan, 21 December 2026)
+
+- Schengen reviews have one upload box (`unsorted`). USA keeps its boxes: its reading is local and cannot sort scans.
+- Gemini says what each file is and reads it. Nothing is read locally: no local extraction, OCR or price reading.
+- Code still compares Gemini's readings (names, dates, validity) and checks quotes against the printed text:
+  exact, the same every time, and it uses no Gemini requests.
+- Files are regrouped by Gemini's type (a file holding several documents goes under its first one;
+  a file with nothing read is a supporting paper), so the checklist, missing documents and the officer read
+  work as before.
+- If Gemini does not read the file (daily limit, timeout, not configured), there is no review and no half report:
+  staff see why and try again.

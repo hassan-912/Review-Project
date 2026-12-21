@@ -21,7 +21,7 @@ from admin_dashboard import country_name
 import session_resume
 from accounts import AccountError
 from settings import setting
-from uploads import CATEGORIES, allowed_upload_categories, trip_type_open, files_hash, validate_uploads, category_order, upload_slot_order, upload_slot_category,UPLOAD_EXTENSIONS
+from uploads import CATEGORIES, allowed_upload_categories, trip_type_open, files_hash, validate_uploads, category_order, upload_slot_order, upload_slot_category,UPLOAD_EXTENSIONS,ReviewNotRead
 from theme import hide_leftovers, inject_theme
 from recovery import recovery_tokens
 from monitoring import capture_error, initialize_monitoring
@@ -424,7 +424,7 @@ def _request_review():
     files={}
     slots=upload_slot_order(program=st.session_state.get('visa_program','schengen'),
                             country=st.session_state.get('schengen_country','spain'),trip_type=st.session_state.get('trip_type','tourism'))
-    for slot in slots:
+    for slot in ('unsorted',*slots):
         uploads=st.session_state.get(f'upload_{generation}_{slot}') or []
         if uploads:
             files.setdefault(upload_slot_category(slot),[]).extend((file.name,file.getvalue()) for file in uploads)
@@ -446,6 +446,18 @@ def _render_upload_fields():
     client_name = st.text_input(t("client_name"), placeholder=t("client_placeholder"),max_chars=150,key="client_name")
     st.subheader(t("upload_title"))
     uploaded={}
+    if not usa:
+        # One box: Gemini works out what every file is, so staff never sort the papers.
+        with st.container(border=True, key='slot_unsorted'):
+            st.markdown(f':material/folder_open: **{t("one_box_title")}**')
+            st.caption(t('one_box_hint'))
+            files=st.file_uploader(t('one_box_title'),type=UPLOAD_EXTENSIONS,accept_multiple_files=True,
+                                   key=f"upload_{st.session_state.upload_generation}_unsorted",max_upload_size=20,
+                                   label_visibility="collapsed")
+        if files:
+            uploaded['unsorted']=[(f.name,f.getvalue()) for f in files]
+        st.session_state.pop('upload_thumbnails',None)
+        return uploaded,client_name
     icons=dict(zip(CATEGORIES,("badge","description","article","hotel","flight","health_and_safety","work","map","account_balance","event","folder")))
     icons.update(national_id_translation='translate',bank_declaration='account_balance',ds160='description',client_form='assignment_ind',
                  business_invitation='handshake',company_statement='domain')
@@ -620,6 +632,11 @@ def run_review(uploaded_files,client_name,force_refresh=False):
             st.error(t('rate_limited_details',period=t(exc.period),**exc.details))
         else:
             st.error(t(str(exc)))
+    except ReviewNotRead as exc:
+        # One box: with no Gemini reading there is nothing to review, so no half report is shown.
+        from extraction_view import status_message
+        st.error(t('not_read_title'),icon=':material/error:')
+        if message:=status_message(exc.status,st.session_state.lang):st.caption(message)
     except Exception as exc:
         reference=capture_error(exc,'review')
         # Exception messages and tracebacks can contain extracted client evidence or tokens.

@@ -25,7 +25,7 @@ def reading_budget_s() -> float:
 
 
 # Without these no main check can run, so a review that could not read one of them is not complete.
-ESSENTIAL = ('passport', 'visa_form', 'flight', 'hotel', 'insurance', 'appointment', 'cover_letter', 'travel_plan')
+ESSENTIAL = ('unsorted', 'passport', 'visa_form', 'flight', 'hotel', 'insurance', 'appointment', 'cover_letter', 'travel_plan')
 
 
 def unread_essentials(status: dict | None) -> list[str]:

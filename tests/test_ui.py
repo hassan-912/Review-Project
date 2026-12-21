@@ -35,7 +35,7 @@ def test_uploaded_bank_file_has_no_thumbnail(monkeypatch):
         doc.new_page().insert_text((50,60),'Final available balance EUR 5000')
         raw=doc.tobytes()
     upload=SimpleNamespace(name='bank.pdf',getvalue=lambda:raw)
-    monkeypatch.setattr(st,'file_uploader',lambda *a,**kw:[upload] if kw['key'].endswith('bank_statement') else [])
+    monkeypatch.setattr(st,'file_uploader',lambda *a,**kw:[upload] if kw['key'].endswith('unsorted') else [])
     app=AppTest.from_string('''
 import app,streamlit as st
 app._init_session_state()
@@ -43,45 +43,34 @@ st.session_state.upload_result=app.render_upload_ui()
 ''',default_timeout=30).run()
     assert not app.exception
     assert not app.get('image')
-    assert app.session_state.upload_result[0]['bank_statement'][0][0]=='bank.pdf'
+    assert app.session_state.upload_result[0]['unsorted'][0][0]=='bank.pdf'
 
 
 @pytest.mark.parametrize('lang',['en','ar'])
-def test_spain_shows_separate_id_translation_and_bank_declaration_upload_cards(lang):
+def test_every_schengen_country_has_one_box_for_the_whole_file(lang):
     ui=AppTest.from_string('''
 import app
 app._init_session_state()
 app.render_upload_ui()
 ''',default_timeout=30)
     ui.session_state.lang=lang;ui.run()
-    labels=[uploader.proto.label for uploader in ui.get('file_uploader')]
-    assert not ui.exception
-    assert t('doc_national_id_translation',lang) in labels
-    assert t('doc_bank_declaration',lang) in labels
-    assert labels.index(t('doc_bank_declaration',lang))!=labels.index(t('doc_bank_statement',lang))
-    ui.selectbox(key='schengen_country').set_value('france').run()
-    labels=[uploader.proto.label for uploader in ui.get('file_uploader')]
-    assert not ui.exception and len(labels)==11
-    assert t('doc_national_id_translation',lang) not in labels
-    assert t('doc_bank_declaration',lang) not in labels
-    assert not any(caption.value==t('combined_hint_schengen',lang) for caption in ui.caption)  # no helper text under the uploads
+    for country in ('spain','france'):
+        ui.selectbox(key='schengen_country').set_value(country).run()
+        assert not ui.exception
+        assert [uploader.proto.label for uploader in ui.get('file_uploader')]==[t('one_box_title',lang)]
 
 
-def test_dedicated_spain_uploads_and_general_supporting_files_are_all_retained(monkeypatch):
+def test_the_one_box_keeps_every_file(monkeypatch):
     import streamlit as st
-    files={slot:SimpleNamespace(name=name,getvalue=lambda: b'local upload bytes') for slot,name in
-           [('national_id_translation','id-translation.pdf'),('bank_declaration','declaration.pdf'),
-            ('supporting','other.pdf')]}
-    monkeypatch.setattr(st,'file_uploader',lambda *a,**kw:
-        [files[kw['key'].removeprefix('upload_0_')]] if kw['key'].removeprefix('upload_0_') in files else [])
+    files=[SimpleNamespace(name=name,getvalue=lambda: b'local upload bytes') for name in ('id-translation.pdf','declaration.pdf','other.pdf')]
+    monkeypatch.setattr(st,'file_uploader',lambda *a,**kw: files if kw['key'].endswith('unsorted') else [])
     ui=AppTest.from_string('''
 import app,streamlit as st
 app._init_session_state()
 st.session_state.upload_result=app.render_upload_ui()
 ''',default_timeout=30).run()
     assert not ui.exception
-    uploaded=ui.session_state.upload_result[0]
-    assert {name for name,_ in uploaded['supporting']}=={'id-translation.pdf','declaration.pdf','other.pdf'}
+    assert {name for name,_ in ui.session_state.upload_result[0]['unsorted']}=={'id-translation.pdf','declaration.pdf','other.pdf'}
 
 
 @pytest.mark.parametrize('lang',['en','ar'])
@@ -151,8 +140,7 @@ def test_approved_pages_are_bilingual(monkeypatch,lang,page):
     assert not app.exception
     assert app.title[0].value==t('review_title' if page=='review' else page,lang)
     if page=='review':
-        from uploads import upload_slot_order
-        assert len(app.get('file_uploader'))==len(upload_slot_order())
+        assert len(app.get('file_uploader'))==1  # one box for the whole file
 
 
 def test_failed_legacy_restore_clears_url_and_explains(monkeypatch):
@@ -384,7 +372,7 @@ app.render_upload_ui()
     ui.session_state.lang=lang;ui.run()
     assert not ui.exception
     assert ui.session_state.visa_program=='schengen' and ui.session_state.schengen_country=='spain'
-    assert len(ui.get('file_uploader'))==len(upload_slot_order())
+    assert len(ui.get('file_uploader'))==1
     ui.session_state.review_result={'old':'report'}
     ui.segmented_control(key='visa_program').set_value('canada').run()
     assert not ui.exception and not ui.get('file_uploader')
@@ -484,7 +472,7 @@ app.render_upload_ui()
     for country in SCHENGEN_COUNTRIES:
         ui.selectbox(key='schengen_country').set_value(country).run()
         assert all(t('under_processing',lang) not in label for label in ui.selectbox(key='schengen_country').options)
-        assert len(ui.get('file_uploader'))==(13 if country=='spain' else 11)
+        assert len(ui.get('file_uploader'))==1
         assert not any(t('schengen_workspace',lang,destination=t('country_'+country,lang))==caption.value for caption in ui.caption)
         control=ui.segmented_control(key='trip_type')
         assert any(t('trip_tourism',lang) in label for label in control.options)

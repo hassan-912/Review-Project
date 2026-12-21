@@ -132,7 +132,7 @@ def _run_batch(batch: list[SourceFile], model: str, key: str, transport, on_wait
 
 
 # Order of importance for the checks.
-PRIORITY = ('passport', 'visa_form', 'flight', 'hotel', 'insurance', 'appointment', 'cover_letter', 'travel_plan',
+PRIORITY = ('unsorted', 'passport', 'visa_form', 'flight', 'hotel', 'insurance', 'appointment', 'cover_letter', 'travel_plan',
             'bank_statement', 'employment')
 
 

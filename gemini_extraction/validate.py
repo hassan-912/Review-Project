@@ -71,7 +71,7 @@ class CheckedDocument:
 def misfiled(doc: CheckedDocument) -> bool:
     """A supporting paper forced into the wrong type: a property contract is not a hotel booking and a school
     certificate is not an HR letter. Their names and dates must not be compared as if they were."""
-    if doc.category != 'supporting':
+    if doc.category not in ('supporting', 'unsorted'):
         return False
     if doc.doc_type == 'hotel_booking':
         return not {'check_in', 'check_out'} <= set(doc.fields)

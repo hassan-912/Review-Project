@@ -25,8 +25,8 @@ def test_business_cards_keep_their_own_category_and_spain_cards_stay_supporting(
 
 
 def test_only_a_business_review_accepts_business_files():
-    assert set(allowed_upload_categories('schengen', 'business')) == set(CATEGORIES) | set(BUSINESS_UPLOAD_SLOTS)
-    assert set(allowed_upload_categories('schengen', 'tourism')) == set(CATEGORIES)
+    assert set(allowed_upload_categories('schengen', 'business')) == {'unsorted'} | set(CATEGORIES) | set(BUSINESS_UPLOAD_SLOTS)
+    assert set(allowed_upload_categories('schengen', 'tourism')) == {'unsorted'} | set(CATEGORIES)
     assert allowed_upload_categories('usa', None) == USA_CATEGORIES
 
 
@@ -68,7 +68,7 @@ def test_gemini_readings_of_the_letters_keep_their_own_category():
 
 
 @pytest.mark.parametrize('role,shown', [('super_admin', True), ('admin', False)])
-def test_the_upload_screen_shows_the_business_cards_to_the_super_admin_only(role, shown):
+def test_the_business_upload_opens_for_the_super_admin_only(role, shown):
     import accounts
     from streamlit.testing.v1 import AppTest
     ui = AppTest.from_string('''
@@ -82,4 +82,5 @@ app.render_upload_ui()
     ui.run()
     labels = [uploader.proto.label for uploader in ui.get('file_uploader')]
     assert not ui.exception
-    assert (t('doc_business_invitation') in labels and t('doc_company_statement') in labels) is shown
+    # One box for every trip type: Gemini finds the invitation and the company letter itself.
+    assert labels == ([t('one_box_title')] if shown else [])  # Business stays with the super admin for now

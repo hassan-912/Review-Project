@@ -44,9 +44,19 @@ def upload_slot_category(slot):
     return 'supporting' if slot in SPAIN_UPLOAD_SLOTS else slot
 
 
+ONE_BOX = "unsorted"  # Schengen: every file in one box; Gemini says what each one is
+
+
+class ReviewNotRead(Exception):
+    """One-box review: Gemini did not read the file, and nothing is read locally, so there is no review."""
+    def __init__(self,status):
+        super().__init__((status or {}).get('status','unavailable'))
+        self.status=status or {'status':'unavailable'}
+
+
 def allowed_upload_categories(program,trip_type):
     if program=='usa':return USA_CATEGORIES
-    return CATEGORIES+BUSINESS_UPLOAD_SLOTS if trip_type=='business' else CATEGORIES
+    return (ONE_BOX,)+CATEGORIES+(BUSINESS_UPLOAD_SLOTS if trip_type=='business' else ())
 
 
 def trip_type_open(trip_type,role):

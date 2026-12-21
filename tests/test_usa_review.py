@@ -214,7 +214,7 @@ app.render_upload_ui()
     assert not any(t('program_usa',lang) in option and t('under_processing',lang) in option for option in ui.segmented_control(key='visa_program').options)
     ui.segmented_control(key='visa_program').set_value('schengen').run()
     assert not ui.exception and ui.session_state.upload_generation==1
-    assert len(ui.get('file_uploader'))==13
+    assert len(ui.get('file_uploader'))==1  # Schengen: one box
 
 
 def test_first_usa_submit_uses_only_local_pipeline_and_shared_quota(monkeypatch):
