@@ -54,7 +54,12 @@ OFFICER READ — look for:
 DO NOT FLAG: a checkbox or answer on a scan as "unclear" (if you cannot see the mark, say nothing); a date
 on a scan as impossible (Arabic-Indic digits are easy to misread); a different passport number on an old
 passport or old visa; titles, capital letters or name order; different alphabets; normal salary differences
-from tax, bonus or early payday; writing style when the facts are right; document design as a sign of forgery.
+from tax, bonus or early payday; writing style when the facts are right; document design as a sign of forgery; a spouse, parent or other
+relative who stays in Egypt paying for the traveller (that is normal sponsorship, not a conflict: check the
+sponsor's own proof of funds and relationship instead); a letter as unsigned or undated before you have looked
+at its last page and its signature area (if the signature or date is there, say nothing).
+TRAVEL HISTORY: before writing about it, look at every visa and stamp page of the current and old passports.
+Never describe the history from one stamp; if the pages are unreadable, say which pages instead of guessing.
 Never judge authenticity, never predict approval, never suggest changing a client's facts: say which document
 or person can settle a conflict.
 

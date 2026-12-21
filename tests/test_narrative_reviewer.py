@@ -328,3 +328,11 @@ def test_the_team_lessons_and_the_claude_output_format_reach_gemini(monkeypatch,
     assert 'ALWAYS in Arabic' in instructions and 'DO NOT FLAG' in instructions
     finding=observed[0]['generationConfig']['responseJsonSchema']['$defs']['DraftFinding']
     assert {'code','level','ar'} <= set(finding['required'])
+
+
+def test_three_team_lessons_from_the_artifact_reach_gemini():
+    from narrative_reviewer.prompt import SYSTEM
+    text = ' '.join(SYSTEM.split())
+    assert 'relative who stays in Egypt paying for the traveller' in text
+    assert 'before you have looked at its last page and its signature area' in text
+    assert 'look at every visa and stamp page of the current and old passports' in text
