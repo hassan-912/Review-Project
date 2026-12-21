@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MG file review</title>
+<meta name="claude:search" content="A visa file reviewer for Schengen, USA, UK and Canada tourist and business applications, in the MG Visa Review look: dark slate header with flight lines, white cards and gold buttons. You drop in a client's documents and watch a reviewer's desk open each page, mark what it reads and note what it checks; the report shows each problem with marked crops of the documents as evidence, in English and Arabic. It also has a dashboard of repeated mistakes and a page explaining how the checks work.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Changa:wght@500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Mulish:wght@400;600;700&display=swap">
+<style>
+/* MG Review theme: the same tokens as assets/mg-review.css in the Review app. */
+:root{color-scheme:light;
+--slate:#2D3845;--slate-deep:#222D35;--ink:#17202A;--mist:#9FAEBE;--mist-soft:#E7ECF1;--paper:#F6F7F9;--line:#DCE2E8;
+--navy:#0C2B59;--gold:#C9A86A;--gold-deep:#6E5320;--gold-soft:#F4ECDD;
+--ok:#1E7A4F;--ok-soft:#E3F3EA;--warn:#9A5B00;--warn-soft:#FDF1DC;--bad:#B42318;--bad-soft:#FDE7E5;--muted:#5B6773;
+--display:"Changa","IBM Plex Sans Arabic",system-ui,sans-serif;--body:"Mulish","IBM Plex Sans Arabic",system-ui,sans-serif;
+--r-card:1.25rem;--r-ctl:.75rem;--edge:#818B98;--focus:var(--gold-deep);
+--shadow-card:0 1px 2px rgb(23 32 42/.06),0 8px 24px -12px rgb(23 32 42/.18);
+--shadow-lift:0 2px 4px rgb(23 32 42/.06),0 22px 40px -18px rgb(23 32 42/.32);
+--grain:radial-gradient(rgb(255 255 255/.06) 1px,transparent 1px);--enter:cubic-bezier(.2,.8,.2,1)}
+html[lang=ar]{--body:"IBM Plex Sans Arabic","Changa",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper) url(assets/mg-world.webp) center top/cover no-repeat fixed;color:var(--ink);font:16px/1.6 var(--body);-webkit-font-smoothing:antialiased;overflow-x:clip}
+html[lang=ar] *{letter-spacing:0!important}
+h1,h2,h3,h4{font-family:var(--display);line-height:1.3;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:1.5rem;font-weight:600}h3{font-size:1.125rem;font-weight:600}
+a{color:var(--navy);text-underline-offset:.2em}a:hover{color:var(--gold-deep)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+::selection{background:var(--gold-soft)}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+.ltr{direction:ltr;unicode-bidi:isolate}
+.muted{color:var(--muted)}
+[hidden]{display:none!important}
+
+/* Header and hero: the Review app's dark band with grain, flight lines and the destination atlas. */
+.top{background:radial-gradient(ellipse 32rem 30rem at var(--end) bottom,rgb(12 43 89/.65),transparent),var(--grain) center/22px 22px,var(--slate-deep);color:#fff;--focus:var(--gold);--end:right}
+html[dir=rtl] .top{--end:left}
+.bar{display:flex;align-items:center;gap:1rem;min-height:5rem;flex-wrap:wrap;padding-block:.75rem}
+.brand{display:flex;align-items:center;gap:1rem;margin-inline-end:auto}
+.logo{width:7.35rem;height:2.25rem;background:url(assets/mg-international.webp) center/contain no-repeat;flex:none}
+.brand b{color:var(--gold);padding-inline-start:1rem;border-inline-start:1px solid rgb(255 255 255/.25);font:600 .8125rem/1.4 var(--body)}
+.tabs{display:flex;gap:.25rem;flex-wrap:wrap}
+.tabs a{color:#BECAD6;text-decoration:none;border-radius:999px;padding:.5rem 1rem;min-height:44px;display:inline-flex;align-items:center;font:600 .875rem/1.4 var(--body);transition:background-color .15s,color .15s}
+.tabs a:hover,.tabs a[aria-current=page]{color:#fff;background:rgb(255 255 255/.12)}
+.lang{display:inline-flex;padding:3px;border-radius:1rem;background:rgb(255 255 255/.09);border:1px solid rgb(255 255 255/.2)}
+.lang button{min-width:44px;min-height:40px;padding:.375rem .875rem;border:0;border-radius:var(--r-ctl);background:transparent;color:#fff;font:600 .875rem var(--body);cursor:pointer}
+.lang button[aria-pressed=true]{background:#fff;color:var(--ink);--focus:var(--navy)}
+.lang button:not([aria-pressed=true]):hover{background:rgb(255 255 255/.12)}
+.hero{position:relative;display:flex;align-items:center;min-height:clamp(9rem,16vw,12.5rem);padding-bottom:4.5rem}
+.hero::after{content:"";position:absolute;inset-block:-.75rem 2.5rem;inset-inline-end:0;width:51%;pointer-events:none;
+  background:url(assets/mg-flight-lines.svg) center/contain no-repeat,url(assets/mg-destinations.webp) center/contain no-repeat}
+.hero-in{width:100%;position:relative}
+.hero h1{position:relative;width:48%;color:#fff;font:600 clamp(2rem,3.8vw,3rem)/1.12 var(--display)}
+.hero p{position:relative;margin:.5rem 0 0;color:#BECAD6;width:48%;font-size:.9375rem}
+main{margin-top:-3.5rem;padding-bottom:4rem;position:relative}
+/* A working page: a short banner without the atlas, so the work is visible at once (as in the Review app). */
+body.working .hero{min-height:3rem;padding-bottom:4.25rem}body.working .hero::after{display:none}body.working .hero h1{font-size:2rem;width:100%}body.working .hero p{display:none}
+
+/* Cards and controls */
+.panel{background:#fff;border:1px solid var(--line);border-radius:1.5rem;padding:1.25rem;box-shadow:var(--shadow-lift)}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r-card);padding:1.25rem;box-shadow:var(--shadow-card);animation:rise .5s var(--enter)}
+.row{display:grid;gap:1rem;grid-template-columns:repeat(3,minmax(0,1fr))}
+.field>span{display:block;font:600 .875rem/1.5 var(--body);margin-bottom:.375rem}
+select{width:100%;min-height:48px;border:1px solid var(--edge);border-radius:var(--r-ctl);background:#fff;padding:0 .875rem;font-size:1rem;cursor:pointer}
+select:hover{border-color:var(--slate)}
+.seg{display:flex;gap:2px;padding:4px;border:1px solid var(--line);border-radius:1rem;background:#fff}
+.seg label{flex:1;display:flex;align-items:center;justify-content:center;min-height:40px;padding:.375rem .75rem;border-radius:var(--r-ctl);color:var(--slate);font:600 .875rem/1.4 var(--body);cursor:pointer;transition:background-color .15s,color .15s}
+.seg label:hover{background:var(--paper)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--slate);color:#fff}
+.seg label:has(input:focus-visible){outline:3px solid var(--gold);outline-offset:-3px}
+details.more{margin-top:1rem;border-top:1px solid var(--line);padding-top:.5rem}
+details.more summary{min-height:44px;display:flex;align-items:center;gap:.5rem;cursor:pointer;color:var(--slate);font:600 .9375rem var(--body);list-style:none}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::before{content:"";width:.5rem;height:.5rem;border:solid currentColor;border-width:0 2px 2px 0;rotate:-45deg;transition:rotate .15s}
+html[dir=rtl] details.more summary::before{rotate:135deg}
+details.more[open] summary::before{rotate:45deg}
+.checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25rem 1.5rem;padding:.25rem 0 .5rem}
+.checks label{display:flex;gap:.625rem;align-items:center;min-height:44px;cursor:pointer;font-size:.9375rem}
+.checks input{width:1.25rem;height:1.25rem;accent-color:var(--slate);flex:none;margin:0}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.25rem;margin-top:1rem;min-height:7.5rem;padding:1rem;border:1px dashed var(--edge);border-radius:var(--r-ctl);background:var(--paper);text-align:center;cursor:pointer;transition:background-color .15s,border-color .15s}
+.drop:hover,.drop.on,.drop:focus-within{background:var(--mist-soft);border-color:var(--navy)}
+.drop strong{color:var(--navy);font:600 .9375rem/1.4 var(--body)}
+.drop small{color:var(--muted);font-size:.875rem}
+.chips{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0 0;padding:0;list-style:none}
+.chips li{display:flex;align-items:center;gap:.5rem;min-height:44px;padding-inline:.875rem .25rem;background:#fff;border:1px solid var(--line);border-radius:var(--r-ctl);font:600 .875rem/1.4 var(--body);color:var(--slate);max-width:100%}
+.chips .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips .s{font-weight:400;color:var(--muted);white-space:nowrap}
+.chips button{min-width:40px;min-height:40px;border:0;background:none;border-radius:var(--r-ctl);cursor:pointer;color:var(--muted)}
+.chips button:hover{color:var(--bad);background:var(--bad-soft)}
+.go{display:flex;gap:.75rem;align-items:center;margin-top:1rem;flex-wrap:wrap}
+.btn{min-height:44px;padding:.5rem 1.25rem;border:1px solid var(--line);border-radius:var(--r-ctl);background:#fff;color:var(--slate);font:600 .9375rem/1.4 var(--body);cursor:pointer;transition:background-color .15s,border-color .15s,translate .3s cubic-bezier(.3,.7,.2,1),box-shadow .3s}
+@media(hover:hover){.btn:not(:disabled):hover{background:var(--mist-soft);border-color:var(--mist);translate:0 -2px;box-shadow:var(--shadow-card)}}
+.btn:not(:disabled):active{scale:.98;translate:none;box-shadow:none}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.gold{flex:1;min-height:3.25rem;border:0;border-radius:1rem;background:var(--gold);color:var(--ink);box-shadow:0 6px 18px -8px rgb(201 168 106/.9)}
+@media(hover:hover){.btn.gold:not(:disabled):hover{background:#D4B67C}}
+.btn.text{border-color:transparent;background:transparent;color:var(--navy)}
+.fine{margin:.75rem 0 0;color:var(--muted);font-size:.875rem}
+.alert{margin-top:1rem;padding:.75rem .875rem;border-radius:var(--r-ctl);background:var(--bad-soft);color:var(--bad);font-size:.875rem}
+.alert.info{background:var(--mist-soft);color:var(--slate)}
+.needs{margin-top:1.25rem}
+.needs ul{margin:.75rem 0 0;padding:0;list-style:none;display:grid;gap:0}
+.needs li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.75rem;padding:.625rem 0;border-top:1px solid var(--line);font-size:.9375rem}
+.needs li:first-child{border-top:0}
+.needs li small{display:block;color:var(--muted);font-size:.8125rem}
+.dot{width:.5rem;height:.5rem;border-radius:50%;margin-top:.55rem;background:var(--slate)}
+.dot.recommended{background:var(--mist)}
+
+/* Pills, as in the Review app */
+.pill{display:inline-flex;align-items:center;gap:.375rem;padding:.125rem .625rem;border-radius:999px;font:600 .8125rem/1.6 var(--body);white-space:nowrap;background:var(--mist-soft);color:var(--slate)}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.pill.must,.pill.bad{background:var(--bad-soft);color:var(--bad)}.pill.should{background:var(--warn-soft);color:var(--warn)}
+.pill.verify{background:var(--gold-soft);color:var(--gold-deep)}.pill.ok{background:var(--ok-soft);color:var(--ok)}
+
+/* Reviewer's desk */
+.stepper{list-style:none;padding:0;margin-top:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem;margin-bottom:1rem}
+.step{background:#fff;border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-card);padding:1rem}
+.step::before{content:"";display:block;height:6px;border-radius:999px;background:var(--line);margin-bottom:.75rem;transform-origin:var(--start,left)}
+html[dir=rtl] .step{--start:right}
+.step.done::before{background:var(--slate)}
+.step.now::before{background:var(--gold);animation:trace 1s ease-out}
+.step h4{font-size:.9375rem;font-weight:600}
+.step small{color:var(--muted);font-size:.8125rem}
+.desk{display:grid;gap:1rem;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+.viewer{padding:0;overflow:hidden}
+.viewer header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.75rem 1rem;border-bottom:1px solid var(--line)}
+.viewer header b{font:600 .9375rem var(--body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer header span{color:var(--muted);font-size:.8125rem;white-space:nowrap}
+.stage{background:var(--mist-soft);padding:1rem;display:grid;place-items:center;min-height:24rem;max-height:70vh;overflow:auto}
+.sheet{position:relative;width:min(100%,40rem);background:#fff;box-shadow:var(--shadow-card);line-height:0;animation:sheet .35s var(--enter)}
+.sheet canvas{width:100%;height:auto;display:block}
+.sheet.scan::after{content:"";position:absolute;inset-inline:0;height:18%;top:0;background:linear-gradient(to bottom,transparent,rgb(201 168 106/.22),transparent);animation:scan 2.4s ease-in-out infinite alternate}
+.hl{position:absolute;border:2px solid var(--navy);background:rgb(12 43 89/.08);border-radius:3px;animation:mark .4s var(--enter) both}
+.hl.bad{border-color:var(--bad);background:rgb(180 35 24/.12)}
+.hl.good{border-color:var(--ok);background:rgb(30 122 79/.12)}
+.notes{display:flex;flex-direction:column;max-height:calc(70vh + 3.25rem)}
+.notes h3{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.5rem}
+.log{list-style:none;margin:0;padding:0;overflow:auto;display:grid;gap:.125rem;align-content:start}
+.log li{display:grid;grid-template-columns:1.25rem minmax(0,1fr);gap:.5rem;padding:.4rem 0;font-size:.9375rem;border-bottom:1px solid var(--mist-soft);animation:note .3s var(--enter)}
+.log li i{font-style:normal;font-weight:700;text-align:center;color:var(--muted)}
+.log li.ok i{color:var(--ok)}.log li.bad i{color:var(--bad)}.log li.warn i{color:var(--warn)}
+.log li.head{border:0;padding-top:.75rem;font:600 .875rem var(--body);color:var(--slate)}
+.log li.head i{color:var(--gold-deep)}
+.log q{quotes:"“" "”";color:var(--muted)}
+.deskbar{display:flex;gap:.5rem;margin-top:.75rem;flex-wrap:wrap}
+
+/* Report */
+.verdict{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1rem;align-items:center;border-inline-start:6px solid var(--slate)}
+.v-fix{border-inline-start-color:var(--bad)}.v-unsure{border-inline-start-color:var(--gold)}.v-ready{border-inline-start-color:var(--ok)}
+.verdict .word{font:700 clamp(1.75rem,3vw,2.25rem)/1.2 var(--display)}
+.v-fix .word{color:var(--bad)}.v-ready .word{color:var(--ok)}
+.verdict p{margin:.25rem 0 0;color:var(--muted)}
+.counts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem}
+.vbtns{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+.sec{margin-top:2rem}
+.sec>h2{display:flex;align-items:center;gap:.75rem;margin-bottom:.75rem}
+.finding{margin-top:1rem}
+.finding .what{font:600 1.0625rem/1.5 var(--body)}
+.finding .kind{color:var(--muted);font-size:.8125rem;margin-top:.125rem}
+.ev{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.75rem}
+.ev figure{margin:0;border-radius:var(--r-ctl);overflow:hidden;border:1px solid var(--line);background:var(--paper)}
+.ev figcaption{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.5rem .75rem;font-size:.8125rem;color:var(--muted);border-bottom:1px solid var(--line);background:#fff}
+.ev figcaption b{font-weight:700}
+.ev .bad figcaption b{color:var(--bad)}.ev .good figcaption b{color:var(--ok)}.ev .ref figcaption b{color:var(--navy)}
+.ev .shot{display:grid;place-items:center;min-height:6rem;padding:.5rem}
+.ev .shot img{display:block;max-width:100%;max-height:22rem;height:auto;box-shadow:0 0 0 1px var(--line);background:#fff;cursor:zoom-in}
+.ev .shot .wait{width:100%;height:6rem;border-radius:.5rem;background:var(--mist-soft);animation:pulse 1.8s ease-in-out infinite}
+.ev q{display:block;padding:.75rem;font-size:.9375rem;quotes:"“" "”"}
+.ev .how{font-style:italic}
+.say{margin:.875rem 0 0;font:500 1.0625rem/1.75 "IBM Plex Sans Arabic",var(--body);text-align:start}
+.say:first-child{margin-top:0}
+.fix{margin-top:.875rem;padding:.75rem .875rem;border-radius:var(--r-ctl);background:var(--gold-soft);font-size:.9375rem}
+.fix b{color:var(--gold-deep)}
+.missing ul{margin:.25rem 0 0;padding:0;list-style:none}
+.missing li .pill{flex:none}
+.missing li span[dir]{flex:1}
+.missing li{display:flex;gap:.75rem;align-items:flex-start;padding:.625rem 0;border-top:1px solid var(--line)}
+.missing li:first-child{border-top:0}
+.story ul{margin:.5rem 0 0;padding-inline-start:1.25rem}
+.story li{margin:.25rem 0}
+details.docs{margin-top:2rem}
+details.docs summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font:600 .9375rem var(--body);color:var(--slate)}
+table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:var(--r-ctl);overflow:hidden;font-size:.9375rem}
+th,td{padding:.75rem 1rem;text-align:start;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--paper);color:var(--muted);font-weight:600;font-size:.8125rem;text-transform:uppercase;letter-spacing:.04em}
+tbody tr:last-child td{border-bottom:0}
+.scroll{overflow-x:auto}
+dialog.zoom{border:0;padding:0;border-radius:var(--r-card);max-width:min(96vw,70rem);max-height:92vh;box-shadow:var(--shadow-lift)}
+dialog.zoom::backdrop{background:rgb(23 32 42/.7)}
+dialog.zoom img{display:block;max-width:100%;max-height:calc(92vh - 3.5rem)}
+dialog.zoom form{display:flex;justify-content:flex-end;padding:.5rem}
+
+/* Dashboard */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem}
+.kpi b{display:block;font:700 clamp(1.375rem,2vw,2rem)/1.4 var(--display);font-variant-numeric:tabular-nums}
+.kpi span{color:var(--muted);font-size:.875rem}
+.two{display:grid;gap:1rem;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);margin-top:1rem}
+.usage{list-style:none;margin:1rem 0 0;padding:0;display:grid;gap:.875rem}
+.usage li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.375rem .75rem;align-items:center}
+.usage .track{grid-column:1/-1;block-size:8px;border-radius:4px;background:var(--mist-soft);overflow:hidden}
+.usage .track span{display:block;block-size:100%;border-radius:4px;background:var(--navy)}
+.usage .track span.must{background:var(--bad)}.usage .track span.should{background:var(--warn)}.usage .track span.verify{background:var(--gold)}
+.usage b{font-variant-numeric:tabular-nums;font-size:.875rem}
+.empty{color:var(--muted);text-align:center;padding:2rem 1rem}
+.sys article{max-width:46rem}
+.sys h3{margin:1.75rem 0 .5rem}
+.sys li{margin-bottom:.375rem}
+
+/* File score ring */
+.verdict .score{flex:none;display:grid;place-items:center;align-content:center;width:7.5rem;height:7.5rem;border-radius:50%;
+  background:radial-gradient(closest-side,#fff 78%,transparent 79%),conic-gradient(var(--gold) calc(var(--p)*1%),var(--line) 0);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.verdict .score b{font:700 1.75rem/1 var(--display);color:var(--slate)}
+.verdict .score span{font:600 .75rem/1.3 var(--body);color:var(--muted)}
+/* Report layout */
+.fhead{display:flex;align-items:center;gap:.625rem;margin-bottom:.75rem;font:600 .875rem/1.4 var(--body);color:var(--slate)}
+.fhead .ltr{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.no{flex:none;display:grid;place-items:center;width:1.75rem;height:1.75rem;border-radius:50%;background:var(--slate);color:#fff;font:700 .8125rem var(--display)}
+.summary ol{margin:0;padding-inline-start:1.5rem;display:grid;gap:.5rem}
+.summary li{padding-inline-start:.25rem}
+.summary a{color:inherit;text-decoration:none;display:block;line-height:1.7}
+.summary a:hover{color:var(--navy)}
+.summary .pill{vertical-align:1px;margin-inline-end:.25rem}
+.print-head,.print-tip{display:none}
+body.printing .print-tip{display:flex;align-items:center;gap:1rem;justify-content:space-between;flex-wrap:wrap;margin-bottom:1rem;padding:.75rem 1rem;border-radius:var(--r-ctl);background:var(--navy);color:#fff}
+body.printing .print-tip .btn{min-height:40px}
+@media print{
+  @page{size:A4;margin:12mm}
+  body{background:#fff!important;font-size:12px}
+  .top,#setup,#needs,#desk,.vbtns,.print-tip,.fine,#zoom{display:none!important}
+  main{margin:0;padding:0}.wrap{max-width:none;padding:0}
+  .print-head{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:12px;border-bottom:2px solid var(--slate)}
+  .print-head .logo{width:28mm;height:9mm;background-color:var(--slate-deep);border-radius:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .print-head b{display:block;font:700 15px var(--display)}.print-head span{color:var(--muted);font-size:11px}
+  .card,.panel{box-shadow:none!important;animation:none!important;border-color:#ccd3da}
+  .card{padding:10px 12px}
+  .verdict{break-inside:avoid}.verdict .word{font-size:22px}
+  .sec{margin-top:14px}.sec>h2{font-size:16px;margin-bottom:6px;break-after:avoid}
+  .finding{break-inside:avoid;margin-top:8px}
+  .summary .card{break-inside:auto}.summary li{break-inside:avoid}
+  .ev{grid-template-columns:1fr 1fr;gap:8px}
+  .ev .shot img{max-height:55mm;box-shadow:none;cursor:auto}
+  .ev figcaption{padding:4px 8px;font-size:10px}
+  .say{font-size:13px;margin-top:8px}
+  .pill,.no,.v-fix,.verdict,.fix{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  details.docs summary{display:none}details.docs{break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+}
+[data-ar]{display:none}html[lang=ar] [data-en]{display:none}html[lang=ar] [data-ar]{display:revert}
+
+@keyframes rise{from{transform:translateY(14px)}to{transform:none}}
+@keyframes trace{from{transform:scaleX(.1)}to{transform:scaleX(1)}}
+@keyframes scan{from{top:0}to{top:82%}}
+@keyframes sheet{from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes mark{from{opacity:0;transform:scale(1.15)}to{opacity:1;transform:none}}
+@keyframes note{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes pulse{50%{background:var(--line)}}
+@media(max-width:900px){.desk,.two{grid-template-columns:minmax(0,1fr)}.stage{min-height:16rem;max-height:55vh}.notes{max-height:none}.log{max-height:22rem}}
+@media(max-width:740px){
+  .wrap{padding:0 1rem}.brand b{display:none}.row{grid-template-columns:minmax(0,1fr)}.checks{grid-template-columns:minmax(0,1fr)}
+  .hero{min-height:8rem}.hero::after{width:100%;opacity:.24}.hero h1,.hero p{width:100%}.hero h1{font-size:2rem}
+  .stepper,.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.verdict{grid-template-columns:minmax(0,1fr)}.vbtns{justify-content:flex-start}
+  .tabs{order:3;width:100%}.tabs a{flex:1;justify-content:center;padding-inline:.5rem}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="wrap">
+    <div class="bar">
+      <div class="brand"><span class="logo" role="img" aria-label="MG International Visa Consultancy"></span><b data-t="product">Visa File Review · Claude</b></div>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#review" data-t="tab_review">Review</a>
+        <a href="#dashboard" data-t="tab_dash">Common mistakes</a>
+        <a href="#system" data-t="tab_sys">How it works</a>
+      </nav>
+      <div class="lang" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="ar" aria-pressed="false">عربي</button></div>
+    </div>
+    <div class="hero"><div class="hero-in"><h1 id="hero-h"></h1><p id="hero-p"></p></div></div>
+  </div>
+</div>
+
+<main class="wrap">
+  <!-- Review: setup, then the reviewer's desk, then the report -->
+  <section id="v-review">
+    <form class="panel" id="setup" onsubmit="return false">
+      <div class="row">
+        <label class="field"><span data-t="dest">Destination</span><select id="dest"></select></label>
+        <div class="field"><span data-t="purpose" id="purpose-l">Purpose</span>
+          <div class="seg" role="radiogroup" aria-labelledby="purpose-l">
+            <label><input type="radio" name="purpose" id="p-tourism" value="tourism" checked><span data-t="tourism">Tourism</span></label>
+            <label><input type="radio" name="purpose" id="p-business" value="business"><span data-t="business">Business</span></label>
+          </div></div>
+        <label class="field"><span data-t="applicant">Applicant is</span>
+          <select id="emp">
+            <option value="employee" data-t="employee">An employee</option>
+            <option value="owner" data-t="owner">A business owner</option>
+            <option value="student" data-t="student">A student</option>
+            <option value="other" data-t="other_job">Retired or not working</option>
+          </select></label>
+      </div>
+      <details class="more">
+        <summary data-t="more">More about this applicant</summary>
+        <div class="checks">
+          <label><input type="checkbox" id="first"><span data-t="first">First visa for this destination, or lost passport</span></label>
+          <label><input type="checkbox" id="multi"><span data-t="multi">Visiting more than one country</span></label>
+          <label><input type="checkbox" id="sponsored"><span data-t="sponsored">Someone else pays for the trip</span></label>
+          <label><input type="checkbox" id="nonEgyptian"><span data-t="nonEgyptian">Applicant is not Egyptian</span></label>
+          <label><input type="checkbox" id="share"><span data-t="share">Count this review's mistake types on the shared dashboard</span></label>
+        </div>
+      </details>
+      <label class="drop" id="drop"><input type="file" id="pick" multiple accept="application/pdf,image/jpeg,image/png,image/webp" class="ltr" style="position:absolute;opacity:0;width:1px;height:1px">
+        <strong data-t="drop">Choose or drop the client's files</strong><small data-t="drop_sub">PDF or photos of the documents</small></label>
+      <ul class="chips" id="files"></ul>
+      <div class="go">
+        <button class="btn gold" id="go" type="button" data-t="go" disabled>Review file</button>
+        <button class="btn text" id="clear" type="button" data-t="clear" hidden>Clear files</button>
+      </div>
+      <div id="ai-off" class="alert" hidden data-t="ai_off">Claude is not available in this view. Open this page on claude.ai while signed in.</div>
+      <div id="setup-err" class="alert" hidden></div>
+      <p class="fine" data-t="privacy">Files stay in this tab. Their text and page images go to Claude on your account and use your Claude limit. Nothing about the client is saved.</p>
+    </form>
+    <details class="card needs" id="needs"></details>
+
+    <div id="desk" hidden>
+      <ol class="stepper" id="steps"></ol>
+      <div class="desk">
+        <div class="card viewer"><header><b id="v-file"></b><span id="v-page"></span></header><div class="stage"><div class="sheet" id="sheet"><canvas id="canvas" width="10" height="14"></canvas></div></div></div>
+        <div class="card notes"><h3><span data-t="notes_h">Reviewer's notes</span><span class="pill" id="n-count"></span></h3><ol class="log" id="log" aria-live="polite"></ol>
+          <div class="deskbar"><button class="btn" id="skip" type="button" data-t="skip">Skip to the report</button><button class="btn text" id="stop" type="button" data-t="stop">Stop</button></div>
+          <div id="desk-err" class="alert" hidden></div></div>
+      </div>
+    </div>
+
+    <div id="report" hidden></div>
+  </section>
+
+  <section id="v-dashboard" hidden><div id="dash"></div></section>
+
+  <section id="v-system" class="sys" hidden>
+    <div class="card"><div id="sys-dyn"></div>
+    <article data-en>
+      <h3>How one review works</h3>
+      <ol>
+        <li><b>Open the files.</b> PDFs open in your browser with pdf.js. Pages with real text keep their exact text and the position of every word. Scanned pages and photos become images.</li>
+        <li><b>Read each document.</b> Claude says what each document is and copies its facts with the exact words and page. You see the page on the desk, with a box on each fact it found.</li>
+        <li><b>Cross-check.</b> Code, not AI, compares the documents: names against the passport, passport and birth-date numbers, national ID birth digits, passport validity, flight against hotel dates, gaps and overlaps between bookings (per traveller), nights, insurance dates and amount, leave against working days, bank period and age, letter age, the 90-day limit, the main Schengen country, invitation dates and missing documents.</li>
+        <li><b>Read as an officer.</b> Claude reads the whole file against the destination checklist: the trip story, cover letter, translations, job and money, invitation and form answers.</li>
+        <li><b>Report with evidence.</b> Every problem shows a crop of the page with the words marked: red where the problem is, green where the reference value is.</li>
+      </ol>
+      <h3>How far to trust the evidence</h3>
+      <ul>
+        <li><b>Exact location:</b> the words were found in the PDF's own text, so the box is where they are printed.</li>
+        <li><b>Approximate location:</b> the page is a scan or photo. Claude estimated where the words are, so check the box against the page.</li>
+        <li><b>Page preview:</b> the words could not be placed. The whole page is shown.</li>
+        <li>A fact read from an image, or a quote that is not in the PDF text, can never make a "Must fix" by itself. It becomes "Verify".</li>
+      </ul>
+      <h3>Known limits</h3>
+      <ul>
+        <li>France, Netherlands, Greece and Italy extras, the USA and Canada could not be read from their official sites on 19 December 2026. Their items are marked "not confirmed" and can only produce "Verify". The EU list for applicants in Egypt applies to all six Schengen countries and was read in full.</li>
+        <li>Germany's lists were read, but they are older versions.</li>
+        <li>One applicant per file. A travel companion's own bookings are skipped in the date checks, and their documents are not checked against their own passport. Review their file separately.</li>
+        <li>Images reach Claude at about 1.2 megapixels, so small print in scans can be misread.</li>
+        <li>The first 20 pages of each PDF are read, and at most 40 page images per review.</li>
+        <li>It never judges whether a document is genuine and never predicts approval.</li>
+        <li>Each review uses the viewer's Claude limit.</li>
+      </ul>
+      <h3>How to make it better, in order</h3>
+      <ol>
+        <li><b>Confirm the missing official pages</b> in a browser (France-Visas, VFS Netherlands and Greece, Italy's embassy, travel.state.gov, IRCC) and update <code>checklists.js</code>.</li>
+        <li><b>Build a test set</b> of 10 to 20 past files with client details removed and known answers. Count missed errors and false alarms separately.</li>
+        <li><b>Read scans locally</b> with the Review app's offline OCR, so scanned quotes get exact boxes too.</li>
+        <li><b>Check several travellers in one file</b>, each against their own passport.</li>
+        <li><b>Compare the DS-160 field by field</b> for USA files.</li>
+        <li><b>Add family visit</b>: host letter, host ID and residence, matching address and dates.</li>
+        <li><b>Use the dashboard</b>: the mistakes that repeat most are where a client instruction sheet or a better template saves the most time.</li>
+      </ol>
+    </article>
+    <article data-ar>
+      <h3>كيف تتم المراجعة</h3>
+      <ol>
+        <li><b>فتح الملفات.</b> تُفتح ملفات PDF في متصفحك بأداة pdf.js. الصفحات النصية تحتفظ بنصها وموضع كل كلمة، والصفحات الممسوحة والصور تتحول إلى صور.</li>
+        <li><b>قراءة كل مستند.</b> يحدد Claude نوع كل مستند وينسخ بياناته بالنص الحرفي ورقم الصفحة. ترى الصفحة على المكتب وعليها مربع عند كل معلومة.</li>
+        <li><b>المطابقة.</b> الكود، لا الذكاء الاصطناعي، يقارن المستندات: الأسماء مع الجواز، أرقام الجواز وتاريخ الميلاد، تاريخ الميلاد في الرقم القومي، صلاحية الجواز، الطيران مع الفنادق، الفجوات والتداخل بين الحجوزات (لكل مسافر)، الليالي، التأمين، الإجازة مع أيام العمل، كشف الحساب، حداثة الخطابات، حد 90 يوماً، دولة شنغن الرئيسية، الدعوة والمستندات الناقصة.</li>
+        <li><b>القراءة كموظف السفارة.</b> يقرأ Claude الملف كاملاً مقابل قائمة الوجهة: قصة الرحلة، خطاب التغطية، الترجمات، العمل والمال، الدعوة وإجابات الاستمارة.</li>
+        <li><b>تقرير بالأدلة.</b> كل مشكلة تعرض قصاصة من الصفحة والنص معلَّم: بالأحمر موضع المشكلة، وبالأخضر القيمة المرجعية.</li>
+      </ol>
+      <h3>مدى الثقة في الدليل</h3>
+      <ul>
+        <li><b>موضع دقيق:</b> وُجد النص في نص ملف PDF نفسه، فالمربع في مكانه المطبوع.</li>
+        <li><b>موضع تقريبي:</b> الصفحة ممسوحة أو صورة، وقدّر Claude موضع النص؛ راجع المربع على الصفحة.</li>
+        <li><b>معاينة الصفحة:</b> تعذر تحديد موضع النص فتُعرض الصفحة كاملة.</li>
+        <li>المعلومة المقروءة من صورة، أو الاقتباس غير الموجود في نص الملف، لا تصنع وحدها «واجب التصحيح»؛ تصبح «للتحقق».</li>
+      </ul>
+      <h3>حدود معروفة</h3>
+      <ul>
+        <li>متطلبات فرنسا وهولندا واليونان وإيطاليا الإضافية وأمريكا وكندا تعذرت قراءتها من مواقعها الرسمية في 19 ديسمبر 2026؛ بنودها «غير مؤكدة» ولا تعطي إلا «للتحقق». القائمة الأوروبية للمتقدمين في مصر تنطبق على الدول الست وقُرئت كاملة.</li>
+        <li>قوائم ألمانيا قُرئت لكنها نسخ قديمة.</li>
+        <li>مسافر واحد لكل ملف. حجوزات المرافق تُستبعد من فحص التواريخ، ومستنداته لا تُقارن بجوازه؛ راجع ملفه منفصلاً.</li>
+        <li>تصل الصور إلى Claude بدقة نحو 1.2 ميجابكسل، فقد يخطئ في الخط الصغير.</li>
+        <li>تُقرأ أول 20 صفحة من كل PDF، وبحد أقصى 40 صورة صفحة في المراجعة.</li>
+        <li>لا تحكم على صحة المستندات ولا تتوقع القبول.</li>
+        <li>كل مراجعة تستهلك من حد Claude الخاص بالمستخدم.</li>
+      </ul>
+      <h3>خطة التطوير بالترتيب</h3>
+      <ol>
+        <li><b>تأكيد الصفحات الرسمية الناقصة</b> من المتصفح (France-Visas وVFS هولندا واليونان وسفارة إيطاليا وtravel.state.gov وIRCC) وتحديث <code>checklists.js</code>.</li>
+        <li><b>مجموعة اختبار</b> من 10 إلى 20 ملفاً سابقاً بعد حذف بيانات العملاء ومعروفة الإجابات، وعدّ الأخطاء الفائتة والإنذارات الكاذبة كلٌ على حدة.</li>
+        <li><b>قراءة الصور محلياً</b> بأداة OCR في تطبيق Review لتحصل الصور على مربعات دقيقة.</li>
+        <li><b>عدة مسافرين في ملف واحد</b>، كلٌ مقابل جوازه.</li>
+        <li><b>مقارنة DS-160 حقلاً بحقل</b> لملفات أمريكا.</li>
+        <li><b>إضافة الزيارة العائلية</b>: خطاب المضيف وهويته وإقامته وتطابق العنوان والتواريخ.</li>
+        <li><b>لوحة الأخطاء</b>: الأخطاء الأكثر تكراراً هي حيث توفر ورقة تعليمات للعميل أو قالب أفضل أكبر وقت.</li>
+      </ol>
+    </article></div>
+  </section>
+</main>
+<dialog class="zoom" id="zoom"><form method="dialog"><button class="btn" data-t="close">Close</button></form><img id="zoom-img" alt=""></dialog>
+
+<script src="checklists.js"></script>
+<script src="rules.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
