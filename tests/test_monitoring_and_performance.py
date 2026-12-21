@@ -113,9 +113,10 @@ def test_narratives_remain_manual_without_any_network(monkeypatch):
 
 def test_download_does_not_generate_pdf_during_render(monkeypatch,complete_extraction):
     import report_view
+    import corrections_pdf
     from scorer import calculate_score
     builder=Mock(return_value=b'%PDF-synthetic');download=Mock()
-    monkeypatch.setattr(report_view,'build_pdf_report',builder)
+    monkeypatch.setattr(corrections_pdf,'build_report_pdf',builder)
     monkeypatch.setattr(report_view.st,'download_button',download)
     result=dict(extraction=complete_extraction,issues=[],score=calculate_score([]))
     ui=AppTest.from_string('''

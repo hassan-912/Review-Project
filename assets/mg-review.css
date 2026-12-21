@@ -569,6 +569,12 @@ body :is([class*="st-key-card_correction_"],[class*="st-key-usa_comparison_"],.t
 .verdict .score b { font:700 1.75rem/1 var(--font-display); color:var(--color-slate); }
 .verdict .score span { font:600 .75rem/1.3 var(--font-body); color:var(--color-muted); }
 @media (max-width:640px) { .verdict { grid-template-columns:1fr; justify-items:start; } }
+.missing-list { list-style:none; margin:0; padding:0; display:grid; gap:.5rem; }
+.missing-list li { display:flex; gap:.75rem; align-items:center; font:500 1rem/1.5 var(--font-body); }
+.docs-table { width:100%; border-collapse:collapse; font:500 .9375rem/1.4 var(--font-body); }
+.docs-table td { padding:.5rem .375rem; border-top:1px solid var(--color-line); vertical-align:top; }
+.docs-table td:nth-child(2) { color:var(--color-muted); }
+.pill.level-ok { background:var(--color-ok-soft); color:var(--color-ok); }
 .level-head { display:flex; align-items:center; gap:.625rem; margin:1.75rem 0 .5rem; font:700 1.25rem/1.3 var(--font-display); color:var(--color-slate); }
 .problem-summary .pill { vertical-align:1px; margin-inline-end:.25rem; }
 .team-note { margin:.25rem 0 0; font:500 1.0625rem/1.8 var(--font-arabic, var(--font-body)); color:var(--color-ink); text-align:start; }

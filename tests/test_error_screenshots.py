@@ -159,7 +159,9 @@ app.render_report(st.session_state.test_result)
     assert not ui.exception
     assert any(document_label(document,lang) in item.proto.body and filename in item.proto.body for item in ui.get('html'))
     assert len(ui.get('image'))==1
-    assert not ui.warning and not ui.expander
+    from i18n import t
+    # The only fold-out is the documents table at the end, as in the reviewer's printout.
+    assert not ui.warning and [item.label.split(' · ')[0] for item in ui.expander]==[t('pdf_documents',lang)]
     assert len(ui.get('download_button'))==1
     # Provenance is preserved internally although the customer-facing panels are removed.
     assert result['extraction'].review_provenance['external_ai_requests']==0

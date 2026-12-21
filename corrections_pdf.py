@@ -376,3 +376,270 @@ def build_corrections_pdf(issues, lang='en', client_name='', images=None, checkl
     if checklist:
         _checklist(pdf, checklist, lang)
     return bytes(pdf.output())
+
+
+# ---------------- The report in the claude.ai reviewer's print layout ----------------
+GOLD, GOLD_DEEP, GOLD_SOFT = (201, 168, 106), (110, 83, 32), (244, 236, 221)
+WARN_SOFT, MIST_SOFT = (253, 241, 220), (231, 236, 241)
+TONES = {'must': (BAD, BAD_SOFT), 'should': (WARN, WARN_SOFT), 'verify': (GOLD_DEEP, GOLD_SOFT),
+         'ok': (OK, OK_SOFT), 'plain': (SLATE, MIST_SOFT)}
+VERDICT_TONE = {'fix': BAD, 'unsure': GOLD, 'ready': OK}
+
+
+def _pill_width(pdf, text):
+    pdf.set_font(pdf.main, 'B', 8)
+    return pdf.get_string_width(_plain(text)) + 8
+
+
+def _pill(pdf, text, offset, y, tone):
+    """A rounded label with a dot, starting `offset` after the reading edge. Returns its width."""
+    color, soft = TONES[tone]
+    width = _pill_width(pdf, text)
+    x = pdf.side(offset, width)
+    pdf.set_fill_color(*soft)
+    pdf.rect(x, y, width, 5.6, style='F', round_corners=True, corner_radius=2.8)
+    pdf.set_fill_color(*color)
+    pdf.circle(x=(x + width - 3 if pdf.rtl else x + 3), y=y + 2.8, radius=.8, style='F')
+    pdf.text_block(text, x + (1.5 if pdf.rtl else 5), y + 1.1, width - 6.5, 8, True, color, align='C')
+    return width
+
+
+def _pills(pdf, pills, offset, y, width):
+    """A wrapped row of (text, tone) pills. Returns the height used."""
+    x, line = 0.0, 0
+    for text, tone in pills:
+        w = _pill_width(pdf, text)
+        if x and x + w > width:
+            x, line = 0.0, line + 1
+        _pill(pdf, text, offset + x, y + line * 7.5, tone)
+        x += w + 2.5
+    return (line + 1) * 7.5
+
+
+def _verdict(pdf, verdict, lang):
+    """Score ring, result in one word, what it means, counts, and how the score is made."""
+    pad, ring = 6, 30
+    text_w = pdf.epw - 2 * pad - ring - 8
+    counts = [(f"{t('ai_level_' + level, lang)} · {verdict['counts'][level]}", level) for level in ('must', 'should', 'verify')]
+    counts += [(part, 'plain') for part in verdict['extra'] if part]
+    word = t('res_' + verdict['word'], lang)
+    para = t('res_' + verdict['word'] + '_p', lang)
+    fine = t('score_how', lang)
+    body = (pdf.text_block(word, 0, 0, text_w, 20, True, measure=True) + 1 + pdf.text_block(para, 0, 0, text_w, 10, measure=True) + 3
+            + 7.5 * 2 + pdf.text_block(fine, 0, 0, text_w, 8.5, measure=True))
+    height = max(ring, body) + 2 * pad
+    pdf.space(height)
+    x0, y0 = pdf.l_margin, pdf.get_y()
+    pdf.set_draw_color(*LINE)
+    pdf.set_line_width(.3)
+    pdf.rect(x0, y0, pdf.epw, height, style='D', round_corners=True, corner_radius=3)
+    pdf.set_fill_color(*VERDICT_TONE[verdict['word']])
+    pdf.rect(x0 + pdf.epw - 2 if pdf.rtl else x0, y0 + 2, 2, height - 4, style='F')
+    # The ring: grey track, gold share clockwise from the top.
+    rx, ry = pdf.side(pad, ring), y0 + (height - ring) / 2
+    pdf.set_line_width(3.2)
+    pdf.set_draw_color(*LINE)
+    pdf.circle(x=rx + ring / 2, y=ry + ring / 2, radius=ring / 2 - 1.6, style='D')
+    score = max(0, min(100, verdict['score']))
+    if score:
+        pdf.set_draw_color(*GOLD)
+        inset = 1.6
+        pdf.arc(rx + inset, ry + inset, ring - 2 * inset, 90 - 360 * score / 100, 90, style='D') if score < 100 else \
+            pdf.circle(x=rx + ring / 2, y=ry + ring / 2, radius=ring / 2 - 1.6, style='D')
+    pdf.text_block(f'{score}%', rx, ry + ring / 2 - 6, ring, 16, True, SLATE, align='C')
+    pdf.text_block(t('score_label', lang), rx, ry + ring / 2 + 2.5, ring, 7.5, color=MUTED, align='C')
+    tx, y = pdf.side(pad + ring + 8, text_w), y0 + pad
+    y += pdf.text_block(word, tx, y, text_w, 20, True, VERDICT_TONE[verdict['word']] if verdict['word'] != 'unsure' else SLATE) + 1
+    y += pdf.text_block(para, tx, y, text_w, 10, color=MUTED) + 3
+    y += _pills(pdf, counts, pad + ring + 8, y, text_w)
+    pdf.text_block(fine, tx, y, text_w, 8.5, color=MUTED)
+    pdf.set_y(y0 + height + 7)
+
+
+def _section(pdf, title, count=None, tone=None, keep=40):
+    pdf.space(keep)
+    y = pdf.get_y()
+    height = pdf.text_block(title, pdf.l_margin, y, pdf.epw - 20, 13, True, SLATE, measure=True)
+    pdf.text_block(title, pdf.side(0, pdf.epw - 20), y, pdf.epw - 20, 13, True, SLATE)
+    if count is not None:
+        pdf.set_font(pdf.main, 'B', 13)
+        _pill(pdf, str(count), pdf.get_string_width(_plain(title)) + 3, y + .6, tone or 'plain')
+    pdf.set_y(y + height + 3)
+
+
+def _glance(pdf, items, lang):
+    _section(pdf, t('summary_heading', lang), keep=30)
+    for item in items:
+        pill = t('ai_level_' + item['level'], lang)
+        offset = 8 + _pill_width(pdf, pill) + 2.5
+        width = pdf.epw - offset
+        height = pdf.text_block(item['summary'], 0, 0, width, 9.5, measure=True) + 2.5
+        pdf.space(height)
+        y = pdf.get_y()
+        pdf.text_block(f"{item['number']}.", pdf.side(0, 6.5), y, 6.5, 9.5, True, SLATE, align='L' if pdf.rtl else 'R')
+        _pill(pdf, pill, 8, y - .2, item['level'])
+        pdf.text_block(item['summary'], pdf.side(offset, width), y, width, 9.5)
+        pdf.set_y(y + height)
+    pdf.ln(5)
+
+
+def _report_card(pdf, item, lang, draw=True, scale=1.0):
+    """Number, documents and level; then the screenshots (or the two values); then the Arabic note."""
+    pad, inner = 4, pdf.epw - 8
+    pill = t('ai_level_' + item['level'], lang)
+    pill_w = _pill_width(pdf, pill)
+    head_w = inner - 10 - pill_w - 3
+    files = ' · '.join(item['files'])
+    head = max(pdf.text_block(files, 0, 0, head_w, 10, True, measure=True), 7) + 4
+    pictures = item['pictures']
+    placed, shots = _shot_layout(pdf, pictures, inner, scale)
+    shots = shots + 2 if placed else 0
+    values = 0
+    if not placed and item.get('values'):
+        values = _plain_values(pdf, item['values'], lang, inner, measure=True) + 3
+    note_h = pdf.text_block(item['note'], 0, 0, inner, 10.5, measure=True) + 3 if item['note'] else 0
+    height = pad + head + shots + values + note_h + pad
+    if not draw:
+        return height
+    x0, y0 = pdf.l_margin, pdf.get_y()
+    pdf.set_draw_color(*LINE)
+    pdf.set_line_width(.3)
+    pdf.rect(x0, y0, pdf.epw, height, style='D', round_corners=True, corner_radius=2.5)
+    y = y0 + pad
+    pdf.set_fill_color(*SLATE)
+    badge_x = pdf.side(pad, 7)
+    pdf.circle(x=badge_x + 3.5, y=y + 3.5, radius=3.5, style='F')
+    pdf.text_block(str(item['number']), badge_x, y + 1.3, 7, 9, True, (255, 255, 255), align='C')
+    pdf.text_block(files, pdf.side(pad + 10, head_w), y + .8, head_w, 10, True, SLATE)
+    _pill(pdf, pill, pdf.epw - pad - pill_w, y + .7, item['level'])
+    y += head
+    labels = {'wrong': ('ai_found', BAD), 'correct': ('should_match', OK), 'compare': ('ai_compare', SLATE)}
+    for png, kind, dx, dy, width, high, column in placed:
+        key, tone = labels.get(kind, labels['wrong'])
+        x = pdf.side(pad + dx, width)
+        pdf.text_block(t(key, lang), pdf.side(pad + dx, column), y + dy - 4.6, column, 8, True, tone)
+        pdf.image(BytesIO(png), x=x, y=y + dy, w=width, h=high)
+        pdf.set_draw_color(*LINE)
+        pdf.set_line_width(.3)
+        pdf.rect(x, y + dy, width, high, style='D')
+    y += shots
+    if values:
+        pdf.set_y(y)
+        _plain_values(pdf, item['values'], lang, inner, offset=pad)
+        y += values
+    if item['note']:
+        pdf.text_block(item['note'], pdf.side(pad, inner), y, inner, 10.5, color=INK, align='R')
+    pdf.set_y(y0 + height)
+    return height
+
+
+def _plain_values(pdf, values, lang, width, measure=False, offset=0):
+    """Found / should match boxes for a problem with no screenshot."""
+    found, expected = values
+    box, pad = (width - 4) / 2, 3
+    boxes = ((t('ai_found', lang), found or t('missing_value', lang), BAD, BAD_SOFT), (t('should_match', lang), expected, OK, OK_SOFT))
+    height = max(pdf.text_block(str(value or ''), 0, 0, box - 2 * pad, 10.5, True, measure=True) for _, value, _, _ in boxes) + 10.5
+    if measure:
+        return height
+    y = pdf.get_y()
+    for index, (name, value, color, soft) in enumerate(boxes):
+        start = offset + index * (box + 4)
+        pdf.set_fill_color(*soft)
+        pdf.rect(pdf.side(start, box), y, box, height, style='F', round_corners=True, corner_radius=2)
+        x = pdf.side(start + pad, box - 2 * pad)
+        pdf.text_block(name, x, y + 2, box - 2 * pad, 8.5, color=color)
+        pdf.text_block(str(value or ''), x, y + 7, box - 2 * pad, 10.5, True, color)
+    pdf.set_y(y + height)
+    return height
+
+
+def _cards(pdf, items, lang):
+    room = pdf.h - 20 - 21
+    for level in ('must', 'should', 'verify'):
+        group = [item for item in items if item['level'] == level]
+        if not group:
+            continue
+        _section(pdf, t('ai_level_' + level, lang), len(group), level, keep=60)
+        for item in group:
+            scale = 1.0
+            height = _report_card(pdf, item, lang, draw=False)
+            while height > room and item['pictures'] and scale > .3:
+                scale -= .1
+                height = _report_card(pdf, item, lang, draw=False, scale=scale)
+            pdf.space(height)
+            _report_card(pdf, item, lang, scale=scale)
+            pdf.ln(4)
+
+
+def _missing(pdf, missing, lang):
+    if not missing:
+        return
+    _section(pdf, t('missing_heading', lang), len(missing), 'must', keep=24)
+    for name in missing:
+        y = pdf.get_y()
+        pdf.space(8)
+        y = pdf.get_y()
+        w = _pill(pdf, t('pdf_missing', lang), 0, y, 'must')
+        pdf.text_block(name, pdf.side(w + 3, pdf.epw - w - 3), y + .5, pdf.epw - w - 3, 10)
+        pdf.set_y(y + 8)
+    pdf.ln(4)
+
+
+def _story(pdf, lines, lang):
+    if not lines:
+        return
+    _section(pdf, t('ai_story', lang), keep=30)
+    for line in lines:
+        height = pdf.text_block(line, 0, 0, pdf.epw - 6, 10.5, measure=True) + 2
+        pdf.space(height)
+        y = pdf.get_y()
+        pdf.set_fill_color(*SLATE)
+        pdf.circle(x=pdf.side(1, 2) + 1, y=y + 2.6, radius=.8, style='F')
+        pdf.text_block(line, pdf.side(6, pdf.epw - 6), y, pdf.epw - 6, 10.5, align='R')
+        pdf.set_y(y + height)
+    pdf.ln(5)
+
+
+def _documents_table(pdf, rows, lang):
+    """file | type | status, as at the end of the reviewer's report."""
+    if not rows:
+        return
+    _section(pdf, t('pdf_documents', lang), len(rows), keep=30)
+    file_w, type_w = pdf.epw * .5, pdf.epw * .27
+    status_w = pdf.epw - file_w - type_w
+    for name, kind, state in rows:
+        status, tone = (t('pdf_reviewed', lang), 'ok') if state in ('reviewed', 'ok') else (t('pdf_' + state, lang) if 'pdf_' + state in STRINGS else state, 'verify')
+        height = max(pdf.text_block(name, 0, 0, file_w - 3, 9, measure=True), pdf.text_block(kind, 0, 0, type_w - 3, 9, measure=True), 5.6) + 3.5
+        pdf.space(height)
+        y = pdf.get_y()
+        pdf.set_draw_color(*LINE)
+        pdf.set_line_width(.2)
+        pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+        pdf.text_block(name, pdf.side(0, file_w - 3), y + 1.8, file_w - 3, 9)
+        pdf.text_block(kind, pdf.side(file_w, type_w - 3), y + 1.8, type_w - 3, 9, color=MUTED)
+        _pill(pdf, status, file_w + type_w, y + 1.4, tone)
+        pdf.set_y(y + height)
+    pdf.ln(4)
+
+
+
+
+def build_report_pdf(report: dict, lang='en', client_name='', destination='') -> bytes:
+    """report: verdict, items (number, level, files, pictures, values, note, summary), missing, story, documents,
+    incomplete. The same order as the reviewer's printout."""
+    pdf = _Page(lang, client_name, destination)
+    pdf.add_page()
+    _verdict(pdf, report['verdict'], lang)
+    if report.get('incomplete'):
+        y = pdf.get_y()
+        pdf.set_y(y + pdf.text_block(t('review_incomplete', lang), pdf.l_margin, y, pdf.epw, 11, True, BAD) + 5)
+    if report['items']:
+        _glance(pdf, report['items'], lang)
+        _cards(pdf, report['items'], lang)
+    elif not report.get('incomplete'):
+        y = pdf.get_y()
+        pdf.set_y(y + pdf.text_block(t('no_confirmed_mismatches', lang), pdf.l_margin, y, pdf.epw, 11) + 6)
+    _missing(pdf, report.get('missing') or [], lang)
+    _story(pdf, report.get('story') or [], lang)
+    _documents_table(pdf, report.get('documents') or [], lang)
+    return bytes(pdf.output())
